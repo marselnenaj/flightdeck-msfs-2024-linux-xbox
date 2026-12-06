@@ -2,7 +2,7 @@
 
 [English](known-issues.md) · [Dokumentation](index.md)
 
-Stand: 21. November 2026, veröffentlichter Launcher **0.3.14**.
+Stand: 6. Dezember 2026, veröffentlichter Launcher **0.3.14**.
 Siehe [Änderungsübersicht](changelog.md#0314--21-november-2026).
 
 - **MobiFlight-Einrichtung in 0.3.7:** Die App kann installiert sein, während die
@@ -71,16 +71,13 @@ Siehe [Änderungsübersicht](changelog.md#0314--21-november-2026).
   Rückmeldung auch unter **0.2.20**. Der neueste Screenshot zeigt etwa 56 FPS
   mit „VSync One-third rate“. Ursache und Behebung bleiben unbestätigt;
   ein erfolgreicher Start mit einem anderen Runner behebt das nicht.
-- **Fenix v3:** Patch 0.1.0 ist experimentell. Offizielle Installation,
-  Anmeldung und Cockpitanzeigen wurden mit Fenix 3.0.0.7454 unter Xodus geprüft.
-  Ein Start scheiterte an Wines `create_view`-Assertion; sechs spätere Starts,
-  davon fünf warme Neustarts der Fenix-Dienste, reproduzierten sie nicht. Ursache,
-  Stabilität über vollständige Flüge und das frühere Einfrieren der Anzeigen
-  bleiben ungeklärt. Preview.11 korrigiert die Gateway-Prüfung des Loader-Namens.
-  Der Melder mit Steam MSFS 2020 / CachyOS 11 / NVIDIA bestätigt funktionierende
-  Gateway-/EFB-Verbindungen und GPU-Anzeigen mit **USE DISPLAY SAFE MODE aus**.
-  Andere Runner bestehen passende native Modultests; die Rückmeldung bestätigt
-  keine Stabilität über vollständige Flüge.
+- **Fenix v3:** Funktioniert mit Flightdeck 0.3.14 (bestätigt am 6. Dezember
+  2026): offizielle Installation, Anmeldung, Cockpit und Anzeigen. Ein früherer
+  Start scheiterte an Wines `create_view`-Assertion; spätere Starts
+  reproduzierten sie nicht. Preview.11 korrigierte die Gateway-Prüfung des
+  Loader-Namens. Der Melder mit Steam MSFS 2020 / CachyOS 11 / NVIDIA bestätigt
+  funktionierende Gateway-/EFB-Verbindungen und GPU-Anzeigen mit **USE DISPLAY
+  SAFE MODE aus**.
   [Prüfablauf und Grenzen](https://github.com/marselnenaj/fenix-a320-linux-patch/blob/v0.1.0/docs/fenix-v3.md).
 - **MSFS 2024 Deluxe-Inhalte als abgelaufene Testversion (Xbox):** Behoben in
   **0.3.14**, von einem Melder bestätigt. Aktualisiere über **Updates →
@@ -129,16 +126,15 @@ Siehe [Änderungsübersicht](changelog.md#0314--21-november-2026).
   Version 0.2.9 beendet solche Prozesse und nennt einen Überlebenden im
   Starthinweis; ein nach GPU-Geräteverlust im Kernel hängender Prozess braucht
   weiterhin einen Neustart. [Details](cloud-saves.de.md#sicherungen-und-unterbrechungen).
-- **Cloud-Spielstände:** Wiederholte Sync-Fehler bleiben gemeldet.
-  Wiederherstellung und lokales Spielen beschreibt die
-  [Cloud-Anleitung](cloud-saves.de.md). Lokales Spielen bestätigt keinen Cloud-Abgleich.
+- **Cloud-Spielstände:** Der Abgleich funktioniert mit 0.3.14 (bestätigt am
+  6. Dezember 2026). Tritt ein Sync-Fehler auf, beschreibt die
+  [Cloud-Anleitung](cloud-saves.de.md) Wiederherstellung und lokales Spielen. Lokales Spielen bestätigt keinen Cloud-Abgleich.
 - **Microsoft-Anmeldung:** Vor einem erneuten Versuch Flightdeck aktualisieren
   und neu starten. Bleibt der Fehler bestehen, den angezeigten Code und die
   Launcher-Version melden. [Anmeldung und Store-Reparatur](store-session-refresh.md).
-- **Marketplace:** Die blockierende Meldung „Marketplace-Sitzung abgelaufen“
-  bleibt im Simulator gemeldet. Ein Neustart ist eine Wiederherstellung, keine
-  bestätigte dauerhafte Behebung. Abgeschlossene Käufe und die Auslieferung
-  gekaufter Inhalte bleiben unbestätigt. [Marketplace-Umfang](marketplace-collections.md).
+- **Marketplace:** Store und Marketplace funktionieren mit 0.3.14 (bestätigt
+  am 6. Dezember 2026). Zeigt MSFS die blockierende Meldung
+  „Marketplace-Sitzung abgelaufen“, den Simulator neu starten. [Marketplace-Umfang](marketplace-collections.md).
 - **VR:** OpenXR-Einrichtung für WiVRn, SteamVR und Monado ist verfügbar. Stereo-
   Tests bestehen auf AMD mit simuliertem Headset. Echte Headsets, NVIDIA-VR und
   MSFS-VR-Flüge müssen gesondert geprüft werden. [VR einrichten](vr.de.md).

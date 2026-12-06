@@ -88,7 +88,7 @@ use the full installer once; existing runtimes and saves are preserved.
 | --- | --- |
 | **Install and updates** | Licensed downloads, retry and pause/resume, game-file verification, full repair and rollback. [Details](docs/game-updates.md) |
 | **Mods** | Community-folder management and optional Fenix, GSX, Navigraph and Orbx setup in the selected profile. [Guide](docs/addons.md) |
-| **Saves** | Local backups and experimental automatic Xbox cloud sync with conflict recovery. [Guide](docs/cloud-saves.md) |
+| **Saves** | Local backups and automatic Xbox cloud sync with conflict recovery. [Guide](docs/cloud-saves.md) |
 | **Graphics and VR** | Automatic GPU setup, NVIDIA compatibility options and optional OpenXR setup. [Graphics](docs/graphics.md) · [VR](docs/vr.md) |
 | **Diagnostics** | Selected checks and reviewable problem reports without raw game logs, tokens or save contents. [Guide](docs/problem-reports.md) |
 
@@ -99,23 +99,26 @@ not yet supported. [Pause/resume limits](docs/download-pause.md)
 
 ## Compatibility
 
-Flightdeck is **experimental**. Confirmed so far:
+Confirmed on 0.3.14 (players and the maintainer, 6 December 2026):
 
 - **MSFS 2024, Xbox PC:** installation, licensing and launch to the cockpit and
   takeoff on AMD; players confirm NVIDIA rendering. A complete isolated download
   of all 28,621 game files passed, and Deluxe content is licensed since 0.3.14.
-- **MSFS 2020, Xbox PC:** installation and license checks are implemented;
-  simulator startup and complete flights are not yet confirmed.
-- **Steam MSFS 2020/2024:** beta. Steam handles downloads, updates and sign-in;
-  complete flights still need tester confirmation. [Steam guide](docs/steam.md)
-- **Add-ons:** Fenix, GSX, Navigraph Hub/Simlink, Orbx Central and MobiFlight
-  setup are experimental. Fenix cockpit displays have been tested; complete
-  flights, GSX operation and hardware connections need validation.
+- **MSFS 2020, Xbox PC:** installation, updates and launch work like MSFS 2024.
+- **PC Game Pass:** an account with an active PC Game Pass installs and launches
+  MSFS 2024 or 2020 like a purchased copy.
+- **Steam MSFS 2020/2024:** detection and launch work. Steam handles downloads,
+  updates and sign-in. [Steam guide](docs/steam.md)
+- **Saves, Store and Marketplace:** Xbox cloud sync, in-game Store and
+  Marketplace work.
+- **Fenix A320:** installation, cockpit and displays work.
+- **Other add-ons:** GSX, Navigraph Hub/Simlink, Orbx Central and MobiFlight
+  setup are experimental; complete flights, GSX operation and hardware
+  connections need validation.
   [Add-on scope](docs/addons.md#compatibility-and-recovery) ·
   [MobiFlight / WinWing](docs/mobiflight.md)
 
-Not yet validated: every GPU and driver, physical VR headsets and cloud saves
-across devices. Open issues include a missing or black startup video and a
+Not yet validated: every GPU and driver and physical VR headsets. Open issues include a missing or black startup video and a
 VSync frame limit. Installed files alone do not prove activation or working
 aircraft systems. [Known issues](docs/known-issues.md) ·
 [Marketplace scope](docs/marketplace-collections.md)
