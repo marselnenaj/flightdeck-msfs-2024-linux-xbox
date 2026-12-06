@@ -2,7 +2,7 @@
 
 [Deutsch](known-issues.de.md) · [Documentation](index.md)
 
-Status: 21 November 2026, current published launcher **0.3.14**.
+Status: 6 December 2026, current published launcher **0.3.14**.
 See the [release changes](changelog.md#0314--21-november-2026).
 
 - **MobiFlight setup in 0.3.7:** App installation can finish while WASM/event
@@ -67,15 +67,12 @@ See the [release changes](changelog.md#0314--21-november-2026).
   screen is still reported on **0.2.20**. The latest issue #4 screenshot shows
   about 56 FPS with “VSync One-third rate”. The cause and a correction remain
   unverified; successful startup with another runner does not resolve it.
-- **Fenix v3:** Patch 0.1.0 is experimental. Official installation, login
-  and cockpit displays were checked on Xodus with Fenix 3.0.0.7454. One startup
-  hit Wine's `create_view` assertion; six later starts, including five warm
-  backend restarts, did not reproduce it. The cause, full-flight stability and
-  the earlier simulator display freeze remain unresolved. Preview.11 fixes the
-  Gateway loader-name check; the Steam MSFS 2020 / CachyOS 11 / NVIDIA reporter
-  confirms working Gateway/EFB and GPU displays with **USE DISPLAY SAFE MODE
-  off**. Other runners have matching native module tests; this report does not
-  establish full-flight stability.
+- **Fenix v3:** Works on Flightdeck 0.3.14 (confirmed 6 December 2026):
+  official installation, login, cockpit and displays. An earlier startup hit
+  Wine's `create_view` assertion; later starts did not reproduce it. Preview.11
+  fixed the Gateway loader-name check; the Steam MSFS 2020 / CachyOS 11 / NVIDIA
+  reporter confirms working Gateway/EFB and GPU displays with **USE DISPLAY SAFE
+  MODE off**.
   [Test sequence and limits](https://github.com/marselnenaj/fenix-a320-linux-patch/blob/v0.1.0/docs/fenix-v3.md).
 - **MSFS 2024 Deluxe content shown as an expired trial (Xbox):** Fixed in
   **0.3.14** and confirmed by a reporter. Update through **Updates →
@@ -134,16 +131,16 @@ See the [release changes](changelog.md#0314--21-november-2026).
   ends such processes and names a survivor in the launch note; a process stuck
   in the kernel after a GPU device loss still needs a restart.
   [Details](cloud-saves.md#backups-and-interruptions).
-- **Cloud saves:** Repeated sync errors remain reported. Use the recovery and
-  local-play options in the [cloud-save guide](cloud-saves.md). Local play does
+- **Cloud saves:** Sync works on 0.3.14 (confirmed 6 December 2026). If a sync
+  error appears, use the recovery and local-play options in the
+  [cloud-save guide](cloud-saves.md). Local play does
   not confirm a successful cloud transfer.
 - **Microsoft sign-in:** Update and restart Flightdeck before retrying. If it
   still fails, include the displayed error code and launcher version.
   [Sign-in and Store recovery](store-session-refresh.md).
-- **Marketplace:** A blocking “Marketplace session expired” message remains
-  reported inside MSFS. Restarting the simulator is a recovery step; the issue
-  is not confirmed permanently fixed. Completed purchases and delivery of paid
-  content remain unverified. [Marketplace scope](marketplace-collections.md).
+- **Marketplace:** Store and Marketplace work on 0.3.14 (confirmed 6 December
+  2026). If MSFS shows a blocking “Marketplace session expired” message,
+  restart the simulator. [Marketplace scope](marketplace-collections.md).
 - **VR:** OpenXR setup is available for WiVRn, SteamVR and Monado. Stereo tests
   pass on AMD with a simulated headset; physical headsets, NVIDIA VR and actual
   MSFS VR flights need separate validation. [VR setup](vr.md).
