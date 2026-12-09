@@ -310,11 +310,12 @@ pub fn preflight_install(data: &Value, ctx: &Context) -> Result<Value> {
         tx::free_bytes(&destination)? >= 100 * 1024 * 1024 * 1024,
         "Für die Erstinstallation werden mindestens 100 GiB freier Speicherplatz benötigt. Bitte einen anderen Speicherort wählen.",
     )?;
+    let session_bus = files::session_bus_address();
     require(
         session_present(
             std::env::var_os("DISPLAY").as_deref(),
             std::env::var_os("WAYLAND_DISPLAY").as_deref(),
-            std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+            session_bus.as_deref().map(std::ffi::OsStr::new),
         ),
         "Flightdeck bitte aus der grafischen Linux-Sitzung starten, damit die Microsoft-Anmeldung und der Schlüsselbund verfügbar sind.",
     )?;

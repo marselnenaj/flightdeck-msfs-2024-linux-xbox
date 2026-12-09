@@ -462,7 +462,7 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
             !prefix.exists() || fenix::identity(&staged)? != fenix::identity(&prefix)?,
             "Invalid GSX staging profile.",
         )?;
-        if state["operation"] != "repair-engine" {
+        if state["operation"] != "repair-engine" && tx::prefix_system32(&staged).is_ok() {
             let wine = Wine::new(
                 &staged,
                 &if profile.item.is_some() {

@@ -227,15 +227,18 @@ fn retry(root: &Path, state: &Value, ctx: &Context) -> Result<()> {
         )?,
     )?;
     if work.join("prefix").exists() {
-        let staged = StagedWine::new(
-            root,
-            &work.join("prefix"),
-            &root.join("runner"),
-            &backup.join("retry.log"),
-            ctx,
-        )?;
-        staged.stop()?;
-        wine_processes::idle(&work.join("prefix"))?;
+        let staged_prefix = work.join("prefix");
+        if tx::prefix_system32(&staged_prefix).is_ok() {
+            let staged = StagedWine::new(
+                root,
+                &staged_prefix,
+                &root.join("runner"),
+                &backup.join("retry.log"),
+                ctx,
+            )?;
+            staged.stop()?;
+        }
+        wine_processes::idle(&staged_prefix)?;
     }
     require(
         retryable(root, state),

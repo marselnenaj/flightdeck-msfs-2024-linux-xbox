@@ -286,6 +286,7 @@
   "Die Proton-Auswahl ist ungültig. Stelle unter Proton-Version die Flightdeck-Umgebung wieder her.": "The Proton selection is invalid. Restore the Flightdeck environment under Proton version.",
   "Die Proton-Auswahl konnte nicht gelesen werden.": "The Proton selection could not be read.",
   "Die Proton-Vorbereitung ist fehlgeschlagen. Prüfe den Proton-Ordner, freien Speicherplatz und die Wine-Abhängigkeiten.": "Proton preparation failed. Check the Proton folder, free disk space and Wine dependencies.",
+  "Die Prozesssicherung vor dem Spielstart konnte nicht gespeichert werden.": "Could not record the pre-launch process guard.",
   "Die Prüfsumme der Laufzeitkomponenten stimmt nicht. Flightdeck bitte erneut installieren.": "The runtime component checksum does not match. Reinstall Flightdeck.",
   "Die Prüfsumme des Downloads stimmt nicht. Die Datei wurde nicht ausgeführt.": "The download checksum does not match. The file was not executed.",
   "Die Prüfsumme des Proton-Runners stimmt nicht.": "The Proton runner checksum does not match.",

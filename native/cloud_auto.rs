@@ -401,11 +401,7 @@ fn run(
                 "Windows-Umgebung wird vor dem Spielstart geprüft …",
                 json!({}),
             );
-            guard::mark(root, &lease)?;
             if let Err(error) = crate::supervisor::spawn_reserved(ctx) {
-                if ctx.launcher.lock().process.is_none() {
-                    guard::clear(root, &lease)?;
-                }
                 let message = error.to_string();
                 let code = if crate::display_preflight::failure_code(&error).is_some() {
                     "display"

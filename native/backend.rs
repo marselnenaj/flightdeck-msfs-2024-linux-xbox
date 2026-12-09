@@ -671,13 +671,26 @@ impl Launcher {
     }
     pub fn cancel(&self, kind: &str, id: &str) -> Result<Value> {
         let mut s = self.lock();
+        let committing = s.jobs.get(kind).is_some_and(|v| {
+            v["id"] == id
+                && (matches!(
+                    v["phase"].as_str(),
+                    Some(
+                        "switch_update"
+                            | "publish_runtime"
+                            | "removing"
+                            | "activating"
+                            | "committing"
+                            | "publish"
+                    )
+                ) || (v["state"] == "running"
+                    && v["can_cancel"] == false
+                    && !s.active.as_ref().is_some_and(|a| {
+                        a.kind == kind && a.id == id && a.cancel.load(Ordering::Relaxed)
+                    })))
+        });
         require(
-            !s.jobs.get(kind).is_some_and(|v| {
-                v["id"] == id
-                    && (v["phase"] == "switch_update"
-                        || v["phase"] == "publish_runtime"
-                        || v["phase"] == "removing")
-            }),
+            !committing,
             "Der atomare Spielwechsel wird gerade abgeschlossen. Bitte kurz warten.",
         )?;
         if s.jobs

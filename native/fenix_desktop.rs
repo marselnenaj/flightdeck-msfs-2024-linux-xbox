@@ -77,7 +77,7 @@ pub fn ensure(wine: &Wine<'_>, cache: &Path, ctx: &Context) -> Result<()> {
             "/norestart".as_ref(),
         ],
         None,
-        &[0, 3010],
+        crate::framework_repair::INSTALLER_EXIT_CODES,
         Duration::from_secs(1800),
     )?;
     require(

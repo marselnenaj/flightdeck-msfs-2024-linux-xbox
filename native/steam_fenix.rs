@@ -672,14 +672,13 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
             let runner=fenix_patch::fsx::contained(&target.tools(),state.need_str("tool").map_err(map_error)?).map_err(map_error)?;
             wine_processes::stop_prefix(&item.prefix(),&runner,wine_processes::FENIX)?;
         }else {
-            let (payload,manifest)=if operation=="install"{
+            let (payload,manifest,pending_release)=if operation=="install"{
                 let selected=crate::fenix_update::selected(ctx)?;
                 let payload=fenix_bundle::obtain(&ctx.launcher.state_dir.join("fenix-bundles"),body["bundle_path"].as_str(),ctx)?;
                 let manifest=fenix_bundle::payload_manifest(&payload,None)?;
-                let evidence=ctx.launcher.state_dir.join("steam").join(&item.id).join("private");files::private_dir(&evidence)?;
-                files::atomic_json(&evidence.join("fenix-patch-release.json"),&json!({"version":manifest["version"],"bundle_manifest":manifest,"bundle_release":selected["release"]}))?;
-                (payload,manifest)
-            }else{let system=engine(&ctx.launcher.state_dir,&item)?;(system.bundle,system.manifest)};
+                let release_record=json!({"version":manifest["version"],"bundle_manifest":manifest,"bundle_release":selected["release"]});
+                (payload,manifest,Some(release_record))
+            }else{let system=engine(&ctx.launcher.state_dir,&item)?;(system.bundle,system.manifest,None)};
             ctx.update(json!({"phase":"setup","transfer":null,"progress":null}));
             let system=Engine::new(payload.clone(),manifest,Arc::clone(&ctx.cancel));
             if ["installer","manager","open","repair"].contains(&operation.as_str()) {
@@ -688,6 +687,11 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
                 let result=perform(&system,&item,&operation,&payload,None,&|message|{ctx.progress(message);Ok(())});
                 if let Err(error)=&result{eprintln!("Steam Fenix operation failed: {}",error.to_string().chars().take(8192).collect::<String>());}
                 result.map_err(map_error)?;
+                if let Some(release_record)=pending_release {
+                    let evidence=ctx.launcher.state_dir.join("steam").join(&item.id).join("private");
+                    files::private_dir(&evidence)?;
+                    files::atomic_json(&evidence.join("fenix-patch-release.json"),&release_record)?;
+                }
                 if operation=="configure"{ensure_autostart(&ctx.launcher.state_dir,&item);}
             }
         }

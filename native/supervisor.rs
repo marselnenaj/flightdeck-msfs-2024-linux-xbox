@@ -459,6 +459,7 @@ pub fn spawn_reserved(ctx: &Context) -> Result<Value> {
     })();
     let (mut environment, report) = match prepared {
         Ok(value) => value,
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
         Err(error) => {
             record["state"] = json!("preparation_failed");
             graphics_diagnostics::save_launch(root, &record);
@@ -497,9 +498,16 @@ pub fn spawn_reserved(ctx: &Context) -> Result<Value> {
         s.active.as_ref().is_some_and(|v| v.id == ctx.id) && s.process.is_none() && !s.closing,
         "Die Runtime ist nicht für diesen Spielstart reserviert.",
     )?;
+    // Write the durable session fence only after all idle, preflight and
+    // preparation checks succeeded so preflight failures never strand a fence
+    // or terminate unrelated running apps in the prefix.
+    crate::cloud_process_guard::mark(root, &lease).map_err(|_| {
+        Error::Invalid("Die Prozesssicherung vor dem Spielstart konnte nicht gespeichert werden.")
+    })?;
     let child = match process::spawn(&mut command, Some(&lease)) {
         Ok(child) => child,
         Err(error) => {
+            let _ = crate::cloud_process_guard::clear(root, &lease);
             record["state"] = json!("spawn_failed");
             graphics_diagnostics::save_launch(root, &record);
             return Err(error);

@@ -111,12 +111,22 @@ fn cancelling_an_old_ready_update_cannot_release_another_operation() {
 }
 #[test]
 fn a_commit_cannot_be_cancelled_between_check_and_exchange() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = Launcher::new(temp.path().join("state"), None).unwrap();
-    let ctx = app.reserve("setup", "update", false).unwrap();
-    ctx.begin_commit("switch_update", "committing").unwrap();
-    assert!(app.cancel("setup", &ctx.id).is_err());
-    assert!(!ctx.cancel.load(std::sync::atomic::Ordering::Relaxed));
+    for phase in [
+        "switch_update",
+        "publish_runtime",
+        "removing",
+        "activating",
+        "committing",
+        "publish",
+        "future_commit",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = Launcher::new(temp.path().join("state"), None).unwrap();
+        let ctx = app.reserve("setup", "update", false).unwrap();
+        ctx.begin_commit(phase, "committing").unwrap();
+        assert!(app.cancel("setup", &ctx.id).is_err(), "phase {phase}");
+        assert!(!ctx.cancel.load(std::sync::atomic::Ordering::Relaxed));
+    }
 }
 
 #[test]
