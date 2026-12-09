@@ -34,16 +34,16 @@ pub struct Pins {
 impl Pins {
     pub fn current() -> Self {
         Self {
-            previous_base: "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/v0.3.13/",
-            previous_sha: "6daacf690136038187d3454db85ca71a7c2b3e7c56db73e8e867e80f69cc8e9d",
+            previous_base: "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/v0.3.14/",
+            previous_sha: "6a8bbcb5ea6fb8631c26bb9fe61c70435d2223d13c5e9328b85318fe94824157",
             native_source_base: Some(
-                "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.14/",
+                "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.15/",
             ),
-            native_sha: "74589903fcc2ef1198992057ab3d35e0b51e537d2c00b159e9119f502e4b3a6d",
+            native_sha: "938ab3563307aae0b4bc9dbc0ea7856eaf70c29f973d1425844370e2eb84f5ed",
             sources: [
                 (
-                    "flightdeck-native-sources-0.3.14.tar.gz",
-                    "d6035db9ef0fe91de4823d1766f5f31690dcb9235630c771de227dc4737de446",
+                    "flightdeck-native-sources-0.3.15.tar.gz",
+                    "8c55228de24b5ae3014706329b77df5e14fd438c22643fe5a4b4154e4a7bb24b",
                 ),
                 (
                     "flightdeck-dxvk-0.1.11-sources.tar.gz",

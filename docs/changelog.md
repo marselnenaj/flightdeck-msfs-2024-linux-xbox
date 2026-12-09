@@ -1,5 +1,43 @@
 # Changes and release status
 
+## 0.3.15 — 9 December 2026
+
+- Restore native Microsoft `mscoree.dll` (x64 in `system32` and x86 in
+  `syswow64`) automatically when a prefix already has Microsoft .NET Framework
+  4.8 (`clr.dll` and registry) but still contains Wine's builtin or placeholder
+  `mscoree.dll` (#34). Previously `mscoree=native,builtin` fell back to Wine
+  Mono, crashing `FenixBootstrapper.exe` with `MissingMethodException` against
+  Microsoft's GAC. Flightdeck now verifies both PE headers during pre-launch
+  maintenance and .NET preparation and stream-extracts Microsoft's verified
+  binaries directly from the pinned .NET 4.0 package without external tools or
+  reinstalling .NET 4.8.
+- Store Xodus keyring tokens in a versioned base64 envelope (`xodus-b64:v1:`),
+  treat zero-length entries as absent and verify read-back after every write
+  (#33). Unencrypted (empty-password) `gnome-keyring` files use plain-text GLib
+  `GKeyFile` format and silently dropped JSON-wrapped XML secrets containing
+  `\"`, causing first-run sign-in and downloads to fail with exit code 71 or
+  report login success with empty tokens. Existing legacy keyring entries
+  remain readable, previously dropped empty entries cleanly re-provision, and
+  silent persistence failures now return exit code 72.
+- Accept Wine's Linux 8-bit reboot exit code (`194`, `3010 & 0xff`) when
+  installing Microsoft .NET 10 Desktop Runtime for Fenix.
+- Guard Fenix and GSX interrupted-preparation recovery against partial staging
+  prefixes when a profile copy is cancelled before `drive_c/windows/system32`
+  exists, so recovery no longer gets stuck with `ENOENT`.
+- Persist Steam Fenix's `fenix-patch-release.json` only after installation
+  succeeds so failed or cancelled updates leave the existing installation valid.
+- Record the durable session process guard only after idle, preflight and
+  graphics/VR preparation pass, so preflight failures do not strand an
+  `unsafe_session` fence or stop unrelated running applications.
+- Treat cancellation during VR preparation as a clean cancellation rather than
+  a graphics preparation error.
+- Use `files::session_bus_address()` during install preflight so systemd
+  desktop sessions without an exported `DBUS_SESSION_BUS_ADDRESS` pass.
+- Reject cancellation requests during all atomic commit phases (`activating`,
+  `committing`, `publish` and any active commit with `can_cancel == false`).
+- Update `quinn-proto` in the Cargo lockfiles to `0.11.19`
+  (RUSTSEC-2026-0338/0340/0343) and bump `actions/setup-dotnet` to `6.1.0`.
+
 ## 0.3.14 — 21 November 2026
 
 - Accept a Durable add-on license when Microsoft signs a pre-order SKU next

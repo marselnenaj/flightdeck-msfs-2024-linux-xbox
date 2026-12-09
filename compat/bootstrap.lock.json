@@ -1,18 +1,26 @@
 {
   "format": 1,
   "native": {
-    "archive_url": "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.14/flightdeck-compat-0.3.14-linux-x86_64.tar.gz",
-    "archive_sha256": "74589903fcc2ef1198992057ab3d35e0b51e537d2c00b159e9119f502e4b3a6d",
+    "archive_url": "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.15/flightdeck-compat-0.3.15-linux-x86_64.tar.gz",
+    "archive_sha256": "938ab3563307aae0b4bc9dbc0ea7856eaf70c29f973d1425844370e2eb84f5ed",
     "minimum_glibc": "2.39",
     "files": {
       "bin/flightdeck-connected-storage.exe": "1da4b2073ff15bcc2c338cd57630e9280f305b769bc265b5081569acdc70c852",
-      "bin/xodus-cli": "8384a36c965c2f4b605cf244ccb9b097f549871b0335caf364297ed61d48a67d",
-      "bin/xodus-service": "61438e8a6a5b494ec680e9796b17c881d9360c2239399461f65449b570c42228",
+      "bin/xodus-cli": "b2ccd8c66845e29e0af69fba9d5477aef8441386e6644bbab6aa3873755d1542",
+      "bin/xodus-service": "7683e118b1dab7187374b5ba3d199d0501442ec3b4ba460d5388aba37a2a60a8",
       "builtin/x86_64-unix/xodus_store_test.so": "1d40f99aefab727e67f32eb4cd7aeee56d7685fa4e4fecde72d18dbd2881dc64",
       "builtin/x86_64-windows/xodus_store_test.dll": "4e300c18140929b880ec93ce6b27fb911a5778694ed2dc2701e5a38a299de6c1",
       "runtime/xgameruntime.dll": "fe414ad798b82f43fc4d5af7b6a926a2052b9b256121af2b57fe35ab067fcc1e"
     },
     "upgrade_from": [
+      {
+        "bin/flightdeck-connected-storage.exe": "1da4b2073ff15bcc2c338cd57630e9280f305b769bc265b5081569acdc70c852",
+        "bin/xodus-cli": "8384a36c965c2f4b605cf244ccb9b097f549871b0335caf364297ed61d48a67d",
+        "bin/xodus-service": "61438e8a6a5b494ec680e9796b17c881d9360c2239399461f65449b570c42228",
+        "builtin/x86_64-unix/xodus_store_test.so": "1d40f99aefab727e67f32eb4cd7aeee56d7685fa4e4fecde72d18dbd2881dc64",
+        "builtin/x86_64-windows/xodus_store_test.dll": "4e300c18140929b880ec93ce6b27fb911a5778694ed2dc2701e5a38a299de6c1",
+        "runtime/xgameruntime.dll": "fe414ad798b82f43fc4d5af7b6a926a2052b9b256121af2b57fe35ab067fcc1e"
+      },
       {
         "bin/flightdeck-connected-storage.exe": "1da4b2073ff15bcc2c338cd57630e9280f305b769bc265b5081569acdc70c852",
         "bin/xodus-cli": "8384a36c965c2f4b605cf244ccb9b097f549871b0335caf364297ed61d48a67d",

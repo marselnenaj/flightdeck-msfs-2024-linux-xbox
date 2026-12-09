@@ -320,6 +320,11 @@ sources with the 0.3.7 vendor directory; rebuilding the 0.3.7 sources there
 first reproduced both published 0.3.7 broker binaries bit for bit. The other
 five files keep their 0.3.7 hashes, which the source manifest records.
 
+For 0.3.15, both `bin/xodus-cli` and `bin/xodus-service` are rebuilt with the
+same Ubuntu 24.04 image, Rust 1.98.0 toolchain and 0.3.7 vendor directory for
+base64-encoded keyring storage, empty-entry recovery and write read-back
+verification. The four Wine/Windows ABI files keep their 0.3.7 hashes.
+
 ## Synthetic native checks
 
 To reproduce the automatic .NET repair with real Microsoft installers and a

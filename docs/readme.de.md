@@ -30,6 +30,13 @@ Launcher, Installer und Updater benötigen kein Python.
 
 ## Neu
 
+- **0.3.15:** Fenix startet wieder zuverlässig, auch wenn ein Prefix noch
+  Wines eingebaute `mscoree.dll` enthält (Flightdeck stellt Microsofts geprüfte
+  native Loader automatisch wieder her), und Microsoft-Anmeldung sowie
+  Downloads funktionieren auch mit unverschlüsseltem `gnome-keyring` (leeres
+  Passwort, z. B. Omarchy-Standard). Außerdem Korrekturen für .NET-10-Neustartcodes,
+  Fenix-/GSX-/Steam-Fenix-Wiederherstellung, Start-Preflight und systemd-D-Bus-Erkennung.
+  [Details](changelog.md#0315--9-december-2026)
 - **0.3.14:** MSFS-2024-Deluxe-Inhalte, die als abgelaufene Testversion
   erschienen, funktionieren wieder; ein Spieler hat die Korrektur bestätigt.
   Store-Erweiterungen werden lizenziert, auch wenn Microsoft dafür eine
@@ -40,9 +47,6 @@ Launcher, Installer und Updater benötigen kein Python.
   schwarz, stellt **Verwalten & reparieren → Fenix-Anzeigen auf der CPU
   zeichnen** auf CPU-Anzeigen um. **Fenix-Logs sammeln** enthält die letzten
   drei Sitzungen. [Details](changelog.md#0313--16-november-2026)
-- **0.3.12:** Flightdeck repariert den Fenix-Autostart vor jedem MSFS-Start,
-  damit sich der Fenix-Companion wieder mit dem Flugzeug öffnet.
-  [Details](changelog.md#0312--15-november-2026)
 
 Frühere Versionen stehen in der [Änderungsübersicht](changelog.md).
 
