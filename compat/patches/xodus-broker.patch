@@ -14135,7 +14135,7 @@ index b90fa61..5580dd8 100644
 +    }
 +}
 diff --git c/crates/xodus-cli/src/main.rs w/crates/xodus-cli/src/main.rs
-index cf0db1d..ca79efc 100644
+index cf0db1d..9a0d6a5 100644
 --- c/crates/xodus-cli/src/main.rs
 +++ w/crates/xodus-cli/src/main.rs
 @@ -9,10 +9,18 @@ use xodus::tokens::TokenManager;
@@ -14210,14 +14210,19 @@ index cf0db1d..ca79efc 100644
      xodus::secrets::init_secrets().expect("Unable to initialize credentials");
      let tokens = TokenManager::with_keychain_and_memory();
  
-@@ -164,10 +196,14 @@ async fn main() -> ExitCode {
+@@ -164,10 +196,19 @@ async fn main() -> ExitCode {
          SubCommand::Clep { .. } | SubCommand::SpLicense { .. } | SubCommand::Logout { .. }
      );
      if needs_device_credentials {
 -        xodus::tokens::device::ensure_device_credentials(&client, &tokens).await;
-+        if xodus::tokens::device::ensure_device_credentials(&client, &tokens).await.is_err() {
++        if let Err(err) = xodus::tokens::device::ensure_device_credentials(&client, &tokens).await {
 +            xodus::secrets::destroy_secrets();
-+            return std::process::ExitCode::from(71);
++            let code = if err == xodus::tokens::session::SessionError::Keyring {
++                72
++            } else {
++                71
++            };
++            return std::process::ExitCode::from(code);
 +        }
      }
  
@@ -14226,7 +14231,7 @@ index cf0db1d..ca79efc 100644
          SubCommand::Download {
              product,
              market,
-@@ -187,7 +223,10 @@ async fn main() -> ExitCode {
+@@ -187,7 +228,10 @@ async fn main() -> ExitCode {
              )
              .await
          }
@@ -14238,7 +14243,7 @@ index cf0db1d..ca79efc 100644
          SubCommand::Logout { device } => commands::logout::run(&tokens, device).await,
          SubCommand::Extract {
              path,
-@@ -212,6 +251,9 @@ async fn main() -> ExitCode {
+@@ -212,6 +256,9 @@ async fn main() -> ExitCode {
              source,
              destination,
              try_skip_ntfs,
@@ -14248,7 +14253,7 @@ index cf0db1d..ca79efc 100644
              market,
              parallel,
          } => {
-@@ -223,6 +265,9 @@ async fn main() -> ExitCode {
+@@ -223,6 +270,9 @@ async fn main() -> ExitCode {
                  try_skip_ntfs,
                  parallel,
                  market,
@@ -21801,10 +21806,10 @@ index 0000000..ac12432
 +mod tests;
 diff --git c/crates/xodus/src/secrets/file/tests.rs w/crates/xodus/src/secrets/file/tests.rs
 new file mode 100644
-index 0000000..54a990b
+index 0000000..2302da9
 --- /dev/null
 +++ w/crates/xodus/src/secrets/file/tests.rs
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,130 @@
 +use super::*;
 +use crate::models::secrets::{Token, TokenStore};
 +use crate::tokens::TokenManager;
@@ -21873,7 +21878,14 @@ index 0000000..54a990b
 +    for mut child in children {
 +        assert!(child.wait().unwrap().success());
 +    }
-+    let tokens: TokenStore = serde_json::from_slice(&read(&path, "user-tokens")).unwrap();
++    let raw = read(&path, "user-tokens");
++    assert!(raw.starts_with(b"xodus-b64:v1:"));
++    let decoded = base64::Engine::decode(
++        &base64::engine::general_purpose::STANDARD,
++        &raw[b"xodus-b64:v1:".len()..],
++    )
++    .unwrap();
++    let tokens: TokenStore = serde_json::from_slice(&decoded).unwrap();
 +    assert_eq!(tokens.tokens.len(), 100);
 +    for writer in 0..4 {
 +        for iteration in 0..25 {
@@ -21941,10 +21953,23 @@ index 7b7fd9a..b8de5e1 100644
  
  pub use manager::{PASSPORT_STS, TokenManager};
 diff --git c/crates/xodus/src/tokens/backend/keychain.rs w/crates/xodus/src/tokens/backend/keychain.rs
-index 6aa6cde..3937a17 100644
+index 6aa6cde..ac4a386 100644
 --- c/crates/xodus/src/tokens/backend/keychain.rs
 +++ w/crates/xodus/src/tokens/backend/keychain.rs
-@@ -4,19 +4,32 @@ pub struct KeychainBackend;
+@@ -1,22 +1,178 @@
++use base64::{Engine as _, engine::general_purpose::STANDARD};
++
+ use crate::tokens::store::{TokenBackend, TokenStoreError};
+ 
++/// Prefix for base64-encoded secrets stored in the desktop keyring.
++/// Plain-text gnome-keyring files (created when the Default keyring has an
++/// empty password) use GLib's GKeyFile format and silently drop secrets
++/// containing `\"`, which always appears in Xodus's JSON-wrapped XML tokens.
++/// Base64 restricts the stored bytes to `[A-Za-z0-9+/=]` while leaving
++/// existing unprefixed entries readable on upgrade.
++const BASE64_PREFIX: &[u8] = b"xodus-b64:v1:";
++
+ pub struct KeychainBackend;
  
  impl TokenBackend for KeychainBackend {
      fn get(&self, key: &str) -> Result<Option<Vec<u8>>, TokenStoreError> {
@@ -21959,7 +21984,7 @@ index 6aa6cde..3937a17 100644
  
      fn set(&self, key: &str, value: &[u8]) -> Result<(), TokenStoreError> {
 -        Ok(crate::secrets::get_entry(key)?.set_secret(value)?)
-+        crate::secrets::with_entry(key, true, |entry| Ok(entry.set_secret(value)?))
++        crate::secrets::with_entry(key, true, |entry| write_entry(entry, value))
      }
  
      fn remove(&self, key: &str) -> Result<(), TokenStoreError> {
@@ -21973,16 +21998,149 @@ index 6aa6cde..3937a17 100644
 +        update: &dyn Fn(Option<Vec<u8>>) -> Result<Vec<u8>, TokenStoreError>,
 +    ) -> Result<(), TokenStoreError> {
 +        crate::secrets::with_entry(key, true, |entry| {
-+            Ok(entry.set_secret(&update(read_entry(entry)?)?)?)
++            let next = update(read_entry(entry)?)?;
++            write_entry(entry, &next)
 +        })
 +    }
 +}
 +
++fn encode_secret(value: &[u8]) -> Vec<u8> {
++    let encoded = STANDARD.encode(value);
++    let mut out = Vec::with_capacity(BASE64_PREFIX.len() + encoded.len());
++    out.extend_from_slice(BASE64_PREFIX);
++    out.extend_from_slice(encoded.as_bytes());
++    out
++}
++
++fn decode_secret(bytes: Vec<u8>) -> Result<Option<Vec<u8>>, TokenStoreError> {
++    // Treat zero-length entries (such as those dropped by an unencrypted
++    // plain-text gnome-keyring in earlier releases) as absent so login or
++    // device setup cleanly re-provisions instead of failing JSON parsing.
++    if bytes.is_empty() {
++        return Ok(None);
++    }
++    if let Some(rest) = bytes.strip_prefix(BASE64_PREFIX) {
++        let decoded = STANDARD.decode(rest).map_err(|_| {
++            TokenStoreError::Io(std::io::Error::new(
++                std::io::ErrorKind::InvalidData,
++                "invalid base64 keyring entry",
++            ))
++        })?;
++        return Ok(if decoded.is_empty() {
++            None
++        } else {
++            Some(decoded)
++        });
++    }
++    Ok(Some(bytes))
++}
++
 +fn read_entry(entry: &keyring_core::Entry) -> Result<Option<Vec<u8>>, TokenStoreError> {
 +    match entry.get_secret() {
-+        Ok(bytes) => Ok(Some(bytes)),
++        Ok(bytes) => decode_secret(bytes),
 +        Err(keyring_core::Error::NoEntry) => Ok(None),
 +        Err(err) => Err(err.into()),
++    }
++}
++
++fn write_entry(entry: &keyring_core::Entry, value: &[u8]) -> Result<(), TokenStoreError> {
++    let encoded = encode_secret(value);
++    entry.set_secret(&encoded)?;
++    // Verify that the keyring backend persisted the secret intact rather than
++    // silently dropping or truncating it.
++    let read_back = entry.get_secret()?;
++    if read_back != encoded {
++        return Err(TokenStoreError::Io(std::io::Error::other(
++            "keyring did not persist secret intact",
++        )));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use keyring_core::api::CredentialApi;
++    use std::any::Any;
++    use std::sync::{Arc, Mutex};
++
++    struct MockCred {
++        stored: Mutex<Option<Vec<u8>>>,
++        drop_writes: bool,
++    }
++
++    impl CredentialApi for MockCred {
++        fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
++            let mut guard = self.stored.lock().unwrap();
++            *guard = Some(if self.drop_writes {
++                Vec::new()
++            } else {
++                secret.to_vec()
++            });
++            Ok(())
++        }
++        fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
++            match self.stored.lock().unwrap().as_ref() {
++                Some(bytes) => Ok(bytes.clone()),
++                None => Err(keyring_core::Error::NoEntry),
++            }
++        }
++        fn delete_credential(&self) -> keyring_core::Result<()> {
++            *self.stored.lock().unwrap() = None;
++            Ok(())
++        }
++        fn get_credential(
++            &self,
++        ) -> keyring_core::Result<Option<Arc<dyn CredentialApi + Send + Sync + 'static>>> {
++            Ok(None)
++        }
++        fn get_specifiers(&self) -> Option<(String, String)> {
++            None
++        }
++        fn as_any(&self) -> &dyn Any {
++            self
++        }
++    }
++
++    #[test]
++    fn encoded_secret_avoids_plaintext_keyring_escapes_and_round_trips() {
++        let payload = br#"{"tokens":{"http://Passport.NET/STS":{"token":"<EncryptedData Id=\"x\">abc</EncryptedData>"}}}"#;
++        let encoded = encode_secret(payload);
++        assert!(encoded.starts_with(BASE64_PREFIX));
++        assert!(!encoded.contains(&b'\\'));
++        assert!(!encoded.contains(&b'"'));
++        assert_eq!(decode_secret(encoded).unwrap().as_deref(), Some(&payload[..]));
++    }
++
++    #[test]
++    fn empty_entries_are_absent_and_legacy_entries_still_decode() {
++        assert_eq!(decode_secret(Vec::new()).unwrap(), None);
++        assert_eq!(decode_secret(BASE64_PREFIX.to_vec()).unwrap(), None);
++        let legacy = br#"{"puid":"1234"}"#.to_vec();
++        assert_eq!(decode_secret(legacy.clone()).unwrap(), Some(legacy));
++        let mut invalid = BASE64_PREFIX.to_vec();
++        invalid.extend_from_slice(b"!!!not-base64!!!");
++        assert!(decode_secret(invalid).is_err());
++    }
++
++    #[test]
++    fn write_entry_verifies_readback_and_rejects_silent_drops() {
++        let ok_cred = Arc::new(MockCred {
++            stored: Mutex::new(None),
++            drop_writes: false,
++        });
++        let ok_entry = keyring_core::Entry::new_with_credential(ok_cred);
++        let payload = br#"{"a":"x=\"y\""}"#;
++        write_entry(&ok_entry, payload).unwrap();
++        assert_eq!(read_entry(&ok_entry).unwrap().as_deref(), Some(&payload[..]));
++
++        let dropping_cred = Arc::new(MockCred {
++            stored: Mutex::new(None),
++            drop_writes: true,
++        });
++        let dropping_entry = keyring_core::Entry::new_with_credential(dropping_cred);
++        assert!(write_entry(&dropping_entry, payload).is_err());
++        assert_eq!(read_entry(&dropping_entry).unwrap(), None);
      }
  }
 diff --git c/crates/xodus/src/tokens/device.rs w/crates/xodus/src/tokens/device.rs

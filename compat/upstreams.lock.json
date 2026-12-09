@@ -13,7 +13,7 @@
     "repository": "https://github.com/xodus-gaming/xodus.git",
     "revision": "0670e25aeb0e0e9f800f8f2f4968ae3b681842a7",
     "patch": "compat/patches/xodus-broker.patch",
-    "patch_sha256": "fa0e23b2ac125b9eb0f99222249a441f5cb02363957cf59a693795c42be2bdac",
+    "patch_sha256": "d5a742940635570285680d96eaae1f3ed377a5e279948dc103b4197ca4c49e42",
     "license": "GPL-3.0-only"
   },
   "store_idl": {
