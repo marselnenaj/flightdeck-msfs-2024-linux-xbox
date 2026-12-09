@@ -238,7 +238,7 @@
         "runtime/xgameruntime.dll": "fe414ad798b82f43fc4d5af7b6a926a2052b9b256121af2b57fe35ab067fcc1e"
       }
     ],
-    "notice_sha256": "540824b704bab69f5fb0871f7e3bb70d06f74eaee63c81c7495f90a8bff297fa",
+    "notice_sha256": "295cfd14b0b829bafec44362e9e216049a2b1075922408d6ba2f66ec2e4d112d",
     "cli_features": [
       "streaming-resume-files-v1",
       "package-info-json-v1",
