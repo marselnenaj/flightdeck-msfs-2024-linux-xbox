@@ -21,6 +21,7 @@ const JOURNAL: &str = "private/framework-repair-pending.json";
 const INVALID: &str = "Die unterbrochene .NET-Reparatur passt nicht mehr zur Spielumgebung. Die vorhandenen Sicherungen bleiben erhalten.";
 pub fn healthy(prefix: &Path) -> bool {
     framework::status(prefix).ready
+        && framework::native_loader_ready(prefix)
         && ["Framework", "Framework64"].iter().all(|architecture| {
             let check = || -> Result<bool> {
                 let path = framework::framework_path(prefix, architecture, "csc.exe")?;
@@ -231,6 +232,20 @@ mod tests {
                 );
             }
         }
+        for (folder, machine) in [
+            ("system32", framework::PE_MACHINE_AMD64),
+            ("syswow64", framework::PE_MACHINE_I386),
+        ] {
+            let mut pe = vec![0u8; 256];
+            pe[0..2].copy_from_slice(b"MZ");
+            pe[0x3c..0x40].copy_from_slice(&128u32.to_le_bytes());
+            pe[128..132].copy_from_slice(b"PE\0\0");
+            pe[132..134].copy_from_slice(&machine.to_le_bytes());
+            write(
+                &prefix.join(format!("drive_c/windows/{folder}/mscoree.dll")),
+                &pe,
+            );
+        }
     }
     #[test]
     fn repair_publishes_verified_copy_and_keeps_original_restore_points() {
@@ -298,5 +313,23 @@ mod tests {
         files::private_dir(&backup).expect("replacement");
         assert!(recover(root).is_err());
         assert!(healthy(&prefix));
+    }
+    #[test]
+    fn wine_builtin_mscoree_marks_framework_unhealthy() {
+        let t = tempfile::tempdir().expect("temp");
+        let prefix = t.path().join("prefix");
+        healthy_fixture(&prefix);
+        assert!(healthy(&prefix));
+        let mut builtin = vec![0u8; 256];
+        builtin[0..2].copy_from_slice(b"MZ");
+        builtin[0x3c..0x40].copy_from_slice(&128u32.to_le_bytes());
+        builtin[64..80].copy_from_slice(b"Wine builtin DLL");
+        builtin[128..132].copy_from_slice(b"PE\0\0");
+        builtin[132..134].copy_from_slice(&framework::PE_MACHINE_AMD64.to_le_bytes());
+        write(
+            &prefix.join("drive_c/windows/system32/mscoree.dll"),
+            &builtin,
+        );
+        assert!(!healthy(&prefix));
     }
 }

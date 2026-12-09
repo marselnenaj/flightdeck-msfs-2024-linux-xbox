@@ -20,16 +20,14 @@ pub struct Status {
     pub ready: bool,
 }
 
-pub fn framework_path(prefix: &Path, architecture: &str, name: &str) -> Result<PathBuf> {
+pub const PE_MACHINE_I386: u16 = 0x014c;
+pub const PE_MACHINE_AMD64: u16 = 0x8664;
+const WINE_BUILTIN_MARKER: &[u8] = b"Wine builtin DLL";
+const WINE_PLACEHOLDER_MARKER: &[u8] = b"Wine placeholder DLL";
+
+pub fn windows_file_path(prefix: &Path, parts: &[&str]) -> Result<PathBuf> {
     let mut path = prefix.canonicalize()?;
-    for part in [
-        "drive_c",
-        "windows",
-        "Microsoft.NET",
-        architecture,
-        "v4.0.30319",
-        name,
-    ] {
+    for part in parts {
         let mut matches = Vec::new();
         for (count, entry) in fs::read_dir(&path)?.enumerate() {
             require(count < 4096, ".NET-Verzeichnis enthält zu viele Dateien.")?;
@@ -50,6 +48,80 @@ pub fn framework_path(prefix: &Path, architecture: &str, name: &str) -> Result<P
         )?;
     }
     Ok(path)
+}
+
+pub fn framework_path(prefix: &Path, architecture: &str, name: &str) -> Result<PathBuf> {
+    windows_file_path(
+        prefix,
+        &[
+            "drive_c",
+            "windows",
+            "Microsoft.NET",
+            architecture,
+            "v4.0.30319",
+            name,
+        ],
+    )
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// Verify that `header` begins a native Windows PE image for `expected_machine`
+/// and does not carry Wine's builtin or placeholder DLL markers.
+pub fn is_native_pe_header(header: &[u8], expected_machine: u16) -> bool {
+    if header.len() < 64 || &header[0..2] != b"MZ" {
+        return false;
+    }
+    let e_lfanew =
+        u32::from_le_bytes([header[0x3c], header[0x3d], header[0x3e], header[0x3f]]) as usize;
+    if !(64..=4096).contains(&e_lfanew) || e_lfanew + 6 > header.len() {
+        return false;
+    }
+    if &header[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
+        return false;
+    }
+    let machine = u16::from_le_bytes([header[e_lfanew + 4], header[e_lfanew + 5]]);
+    if machine != expected_machine {
+        return false;
+    }
+    let stub = &header[64..e_lfanew];
+    !contains_bytes(stub, WINE_BUILTIN_MARKER) && !contains_bytes(stub, WINE_PLACEHOLDER_MARKER)
+}
+
+pub fn is_native_pe_dll(path: &Path, expected_machine: u16) -> Result<bool> {
+    use std::io::Read;
+    let mut file = files::open_at(rustix::fs::CWD, path, false, false)?;
+    let len = file.metadata()?.len();
+    if !(128..=16 * 1024 * 1024).contains(&len) {
+        return Ok(false);
+    }
+    let mut header = vec![0u8; (len as usize).min(4096)];
+    file.read_exact(&mut header)?;
+    Ok(is_native_pe_header(&header, expected_machine))
+}
+
+/// Check whether `system32/mscoree.dll` (x64) and `syswow64/mscoree.dll` (x86)
+/// are native Windows PE DLLs rather than Wine builtin/placeholder stubs.
+pub fn loader_status(prefix: &Path) -> (bool, bool) {
+    let check = |folder, machine| -> bool {
+        windows_file_path(prefix, &["drive_c", "windows", folder, "mscoree.dll"])
+            .and_then(|path| is_native_pe_dll(&path, machine))
+            .unwrap_or(false)
+    };
+    (
+        check("system32", PE_MACHINE_AMD64),
+        check("syswow64", PE_MACHINE_I386),
+    )
+}
+
+pub fn native_loader_ready(prefix: &Path) -> bool {
+    let (x64, x86) = loader_status(prefix);
+    x64 && x86
 }
 pub fn releases(text: &str) -> (u32, u32) {
     let keys = [
@@ -138,5 +210,76 @@ mod tests {
             (0, 0)
         );
         assert_eq!(releases(&one.replace("Full]", "Full\\\\1033]")), (0, 0));
+    }
+
+    fn pe_fixture(machine: u16, marker: Option<&[u8]>) -> Vec<u8> {
+        let mut bytes = vec![0u8; 256];
+        bytes[0..2].copy_from_slice(b"MZ");
+        let lfanew = 128u32;
+        bytes[0x3c..0x40].copy_from_slice(&lfanew.to_le_bytes());
+        if let Some(marker) = marker {
+            bytes[64..64 + marker.len()].copy_from_slice(marker);
+        }
+        bytes[128..132].copy_from_slice(b"PE\0\0");
+        bytes[132..134].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn native_loader_rejects_wine_builtins_placeholders_wrong_arch_and_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sys32 = dir.path().join("drive_c/Windows/System32");
+        let wow64 = dir.path().join("drive_c/Windows/SysWOW64");
+        fs::create_dir_all(&sys32).expect("sys32");
+        fs::create_dir_all(&wow64).expect("wow64");
+
+        // Missing files -> not ready
+        assert!(!native_loader_ready(dir.path()));
+
+        // Valid native PE DLLs (case-insensitive names) -> ready
+        fs::write(
+            sys32.join("MSCOREE.DLL"),
+            pe_fixture(PE_MACHINE_AMD64, None),
+        )
+        .expect("x64");
+        fs::write(wow64.join("mscoree.dll"), pe_fixture(PE_MACHINE_I386, None)).expect("x86");
+        assert!(native_loader_ready(dir.path()));
+
+        // Wine builtin marker in system32 -> rejected
+        fs::write(
+            sys32.join("MSCOREE.DLL"),
+            pe_fixture(PE_MACHINE_AMD64, Some(WINE_BUILTIN_MARKER)),
+        )
+        .expect("builtin");
+        assert_eq!(loader_status(dir.path()), (false, true));
+        assert!(!native_loader_ready(dir.path()));
+
+        // Wine placeholder marker in syswow64 -> rejected
+        fs::write(
+            sys32.join("MSCOREE.DLL"),
+            pe_fixture(PE_MACHINE_AMD64, None),
+        )
+        .expect("x64");
+        fs::write(
+            wow64.join("mscoree.dll"),
+            pe_fixture(PE_MACHINE_I386, Some(WINE_PLACEHOLDER_MARKER)),
+        )
+        .expect("placeholder");
+        assert_eq!(loader_status(dir.path()), (true, false));
+
+        // Swapped architecture -> rejected
+        fs::write(
+            wow64.join("mscoree.dll"),
+            pe_fixture(PE_MACHINE_AMD64, None),
+        )
+        .expect("wrong");
+        assert_eq!(loader_status(dir.path()), (true, false));
+
+        // Symlink -> rejected
+        let external = dir.path().join("external.dll");
+        fs::write(&external, pe_fixture(PE_MACHINE_I386, None)).expect("external");
+        fs::remove_file(wow64.join("mscoree.dll")).expect("rm");
+        std::os::unix::fs::symlink(&external, wow64.join("mscoree.dll")).expect("symlink");
+        assert_eq!(loader_status(dir.path()), (true, false));
     }
 }

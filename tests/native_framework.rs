@@ -14,11 +14,34 @@ fn write(path: &Path, bytes: &[u8]) {
     files::private_dir(path.parent().unwrap()).unwrap();
     files::atomic(path, bytes).unwrap();
 }
+fn pe_dll(machine: u16, marker: Option<&[u8]>) -> Vec<u8> {
+    let mut bytes = vec![0u8; 256];
+    bytes[0..2].copy_from_slice(b"MZ");
+    bytes[0x3c..0x40].copy_from_slice(&128u32.to_le_bytes());
+    if let Some(marker) = marker {
+        bytes[64..64 + marker.len()].copy_from_slice(marker);
+    }
+    bytes[128..132].copy_from_slice(b"PE\0\0");
+    bytes[132..134].copy_from_slice(&machine.to_le_bytes());
+    bytes
+}
 fn framework_files(prefix: &Path, x86: bool, x64: bool, release: u32) {
     let mut reg = String::new();
-    for (present, middle, arch) in [
-        (x86, r"Wow6432Node\\", "Framework"),
-        (x64, "", "Framework64"),
+    for (present, middle, arch, folder, machine) in [
+        (
+            x86,
+            r"Wow6432Node\\",
+            "Framework",
+            "syswow64",
+            framework::PE_MACHINE_I386,
+        ),
+        (
+            x64,
+            "",
+            "Framework64",
+            "system32",
+            framework::PE_MACHINE_AMD64,
+        ),
     ] {
         reg.push_str(&format!("[Software\\\\{middle}Microsoft\\\\NET Framework Setup\\\\NDP\\\\v4\\\\Full] 123\n\"Release\"=dword:{release:08x}\n"));
         for name in ["clr.dll", "csc.exe"] {
@@ -30,6 +53,12 @@ fn framework_files(prefix: &Path, x86: bool, x64: bool, release: u32) {
             } else if path.exists() {
                 fs::remove_file(path).unwrap();
             }
+        }
+        let mscoree = prefix.join(format!("drive_c/windows/{folder}/mscoree.dll"));
+        if present {
+            write(&mscoree, &pe_dll(machine, None));
+        } else if mscoree.exists() {
+            fs::remove_file(mscoree).unwrap();
         }
     }
     write(&prefix.join("system.reg"), reg.as_bytes());
@@ -397,5 +426,74 @@ fn unsafe_xml_and_foreign_webviews_are_rejected_or_left_alone() {
             r"C:\AnotherAddon\WebView"
         ])),
         "msedgewebview2.exe"
+    );
+}
+
+#[test]
+fn wine_builtin_mscoree_triggers_dotnet40_loader_repair_before_probe() {
+    let temp = tempfile::tempdir().unwrap();
+    framework_files(temp.path(), true, true, 528049);
+    // Replace system32/mscoree.dll with a Wine builtin stub (Issue #34).
+    write(
+        &temp.path().join("drive_c/windows/system32/mscoree.dll"),
+        &pe_dll(framework::PE_MACHINE_AMD64, Some(b"Wine builtin DLL")),
+    );
+    assert!(framework::status(temp.path()).ready);
+    assert!(!framework::native_loader_ready(temp.path()));
+
+    let mut fake = Fake::new(temp.path());
+    let mut obtained = Vec::new();
+    let err = framework_repair::prepare(
+        &mut fake,
+        |name, _, _| {
+            obtained.push(name.to_string());
+            Err(Error::Invalid("synthetic stop after dotnet40 request"))
+        },
+        |_| {},
+    );
+    assert!(err.is_err());
+    assert_eq!(obtained, vec!["dotNetFx40_Full_x86_x64.exe"]);
+    assert_eq!(fake.attempts, 0);
+}
+
+#[test]
+#[ignore = "requires local dotNetFx40_Full_x86_x64.exe via FLIGHTDECK_TEST_DOTNET40"]
+fn live_dotnet40_extracts_verified_native_mscoree_and_repairs_builtin_prefix() {
+    let package =
+        PathBuf::from(std::env::var("FLIGHTDECK_TEST_DOTNET40").expect("FLIGHTDECK_TEST_DOTNET40"));
+    let temp = tempfile::tempdir().unwrap();
+    framework_files(temp.path(), true, true, 528049);
+    write(
+        &temp.path().join("drive_c/windows/system32/mscoree.dll"),
+        &pe_dll(framework::PE_MACHINE_AMD64, Some(b"Wine builtin DLL")),
+    );
+    write(
+        &temp.path().join("drive_c/windows/syswow64/mscoree.dll"),
+        &pe_dll(framework::PE_MACHINE_I386, Some(b"Wine builtin DLL")),
+    );
+    assert!(!framework::native_loader_ready(temp.path()));
+
+    let mut fake = Fake::new(temp.path());
+    let mut obtained = Vec::new();
+    framework_repair::prepare(
+        &mut fake,
+        |name, _, _| {
+            obtained.push(name.to_string());
+            assert_eq!(name, "dotNetFx40_Full_x86_x64.exe");
+            Ok(package.clone())
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(obtained, vec!["dotNetFx40_Full_x86_x64.exe"]);
+    assert_eq!(fake.attempts, 0);
+    assert!(framework::native_loader_ready(temp.path()));
+    assert_eq!(
+        files::sha256(&fs::read(temp.path().join("drive_c/windows/system32/mscoree.dll")).unwrap()),
+        framework_repair::MSCOREE_X64_SHA256
+    );
+    assert_eq!(
+        files::sha256(&fs::read(temp.path().join("drive_c/windows/syswow64/mscoree.dll")).unwrap()),
+        framework_repair::MSCOREE_X86_SHA256
     );
 }
