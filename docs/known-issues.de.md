@@ -2,8 +2,8 @@
 
 [English](known-issues.md) · [Dokumentation](index.md)
 
-Stand: 9. Dezember 2026, veröffentlichter Launcher **0.3.15**.
-Siehe [Änderungsübersicht](changelog.md#0315--9-december-2026).
+Stand: 12. Dezember 2026, veröffentlichter Launcher **0.3.16**.
+Siehe [Änderungsübersicht](changelog.md#0316--12-december-2026).
 
 - **MobiFlight-Einrichtung in 0.3.7:** Die App kann installiert sein, während die
   WASM-/Ereignis-Einrichtung an HubHops alter, weitergeleiteter Adresse oder langen

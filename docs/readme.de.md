@@ -30,6 +30,14 @@ Launcher, Installer und Updater benötigen kein Python.
 
 ## Neu
 
+- **0.3.16:** Flightdeck repariert defekte MSFS-Spielpaket-, Runner- und
+  XDG-Verknüpfungen beim Start und Verbinden automatisch, wenn ein geprüftes
+  Spielpaket noch in einem verschobenen Arbeitsordner, einer Rückfallversion
+  oder einem internen Updateordner vorhanden ist. Deinstallation und
+  **Reparatur** funktionieren nun auch bei fehlendem oder beschädigtem
+  Spielpaket, und neue automatische Installationen liegen vollständig im
+  Runtime-Ordner ohne versteckten `.flightdeck-install-*`-Ordner.
+  [Details](changelog.md#0316--12-december-2026)
 - **0.3.15:** Fenix startet wieder zuverlässig, auch wenn ein Prefix noch
   Wines eingebaute `mscoree.dll` enthält (Flightdeck stellt Microsofts geprüfte
   native Loader automatisch wieder her), und Microsoft-Anmeldung sowie
@@ -43,10 +51,6 @@ Launcher, Installer und Updater benötigen kein Python.
   Vorbesteller-SKU führt, und ein aus dem Microsoft-Katalog entferntes Produkt
   verdeckt nicht mehr alle besessenen Erweiterungen.
   [Details](changelog.md#0314--21-november-2026)
-- **0.3.13:** Friert MSFS beim Laden der Fenix ein oder bleiben ihre Anzeigen
-  schwarz, stellt **Verwalten & reparieren → Fenix-Anzeigen auf der CPU
-  zeichnen** auf CPU-Anzeigen um. **Fenix-Logs sammeln** enthält die letzten
-  drei Sitzungen. [Details](changelog.md#0313--16-november-2026)
 
 Frühere Versionen stehen in der [Änderungsübersicht](changelog.md).
 

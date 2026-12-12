@@ -1,5 +1,27 @@
 # Changes and release status
 
+## 0.3.16 — 12 December 2026
+
+- Automatically heal broken MSFS game-package, runner and XDG symlinks on
+  startup, registration and reconnect when a verified owned MSFS package still
+  exists in a moved/sibling `.flightdeck-install-*` workspace, a rollback
+  backup (`games/.<edition>-before-*`), an internal update folder
+  (`private/game-updates/update-*/game`) or `private/installed-game`. Also fall
+  back to MSFS 2020 when `private/runtime.json` is missing and only MSFS 2020
+  is present.
+- Fix uninstalling an installation whose game-package symlink is broken or
+  missing: `maintenance::packages` now skips already-missing/dangling game
+  symlinks instead of failing with a generic "The local operation failed" IO
+  error, and reports a missing `MicrosoftGame.Config` cleanly.
+- Keep **Repair** available under **Updates** when the active game package is
+  missing or damaged so players can re-download the base game into their
+  existing runtime without losing their Wine prefix, settings, saves or add-ons.
+- Make new automatic installations self-contained inside the runtime directory
+  using relative internal symlinks (`games/<edition>` → `../private/installed-game`,
+  `runner` → `local/installed-runner/<runner>`, real `private/xdg`) and remove
+  the temporary `.flightdeck-install-*` workspace after publication so moving
+  a runtime or cleaning hidden folders can no longer break the game link.
+
 ## 0.3.15 — 9 December 2026
 
 - Restore native Microsoft `mscoree.dll` (x64 in `system32` and x86 in

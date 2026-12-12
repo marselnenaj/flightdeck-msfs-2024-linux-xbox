@@ -29,6 +29,13 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.16:** Flightdeck automatically heals broken MSFS game/runner/XDG links
+  on startup and reconnect when a verified game package still exists in a moved
+  workspace, rollback backup or internal update folder; uninstalling and
+  **Repair** now work cleanly even when the game package is missing or broken;
+  and new automatic installations are self-contained inside the runtime folder
+  without leaving a hidden `.flightdeck-install-*` dependency behind.
+  [Details](docs/changelog.md#0316--12-december-2026)
 - **0.3.15:** Fenix starts reliably again when a prefix holds Wine's builtin
   `mscoree.dll` (Flightdeck restores Microsoft's verified native loaders
   automatically), and Microsoft sign-in/downloads work on unencrypted
@@ -41,10 +48,6 @@ The launcher, installer and updater need no Python.
   also lists a pre-order SKU for them, and a product withdrawn from the
   Microsoft catalog no longer hides all owned add-ons.
   [Details](docs/changelog.md#0314--21-november-2026)
-- **0.3.13:** if MSFS freezes while the Fenix loads or its displays stay black,
-  **Manage & repair → Draw Fenix displays on the CPU** switches to CPU displays.
-  **Collect Fenix logs** includes the last three sessions.
-  [Details](docs/changelog.md#0313--16-november-2026)
 
 Earlier versions are listed in the [changelog](docs/changelog.md).
 
