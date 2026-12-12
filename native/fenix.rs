@@ -135,10 +135,7 @@ pub fn retryable(root: &Path, state: &Value) -> bool {
             }
         }
         let staged = work.join("prefix");
-        if files::exists(&staged) && identity(&staged)? == identity(&prefix)? {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(!(files::exists(&staged) && identity(&staged)? == identity(&prefix)?))
     })()
     .unwrap_or(false)
 }

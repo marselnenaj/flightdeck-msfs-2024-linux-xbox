@@ -426,3 +426,56 @@ fn owned_tree_rejects_replacement_roots_and_leaves_symlink_targets() {
     assert_eq!(fs::read(foreign.join("keep")).unwrap(), b"keep me");
     assert_eq!(fs::read(tree.join("different")).unwrap(), b"keep new");
 }
+#[test]
+fn uninstall_succeeds_when_game_package_link_is_broken_or_missing() {
+    // 1. Dangling games/MSFS2024 symlink with delete_packages = true and keep_data = true
+    let f = Fixture::new();
+    fs::remove_dir_all(&f.game).unwrap();
+    let other = f._temp.path().join("other");
+    files::private_dir(&other.join("games")).unwrap();
+    symlink(
+        f._temp.path().join("missing-other-game"),
+        other.join("games/MSFS2020"),
+    )
+    .unwrap();
+    f.app.lock().known.insert("msfs2020".into(), other);
+
+    let id = f.preview("uninstall", true, true);
+    assert_eq!(
+        f.app.job("maintenance")["packages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let job = f.start(&id);
+    assert_eq!(job["state"], "complete", "{job}");
+    assert!(!f.root.exists());
+    let archive = Path::new(job["backup_path"].as_str().unwrap());
+    assert_eq!(
+        fs::read(archive.join("private/local-saves/save")).unwrap(),
+        b"precious progress"
+    );
+
+    // 2. Permanent uninstall (keep_data = false, delete_packages = true) with missing games/ dir
+    let f2 = Fixture::new();
+    fs::remove_dir_all(f2.root.join("games")).unwrap();
+    let id2 = f2.preview("uninstall", false, true);
+    let job2 = f2.start(&id2);
+    assert_eq!(job2["state"], "complete", "{job2}");
+    assert!(!f2.root.exists());
+
+    // 3. Existing directory missing MicrosoftGame.Config returns a clear validation error, not Io
+    let f3 = Fixture::new();
+    fs::remove_file(f3.game.join("MicrosoftGame.Config")).unwrap();
+    maintenance::preview(
+        &f3.app,
+        &json!({"operation":"uninstall","keep_data":true,"delete_packages":true}),
+    )
+    .unwrap();
+    let failed = f3.done();
+    assert_eq!(failed["state"], "failed", "{failed}");
+    let report = maintenance::diagnostics(&f3.app.lock());
+    assert_eq!(report["error_code"], "validation_failed", "{report}");
+    assert!(f3.game.exists());
+}

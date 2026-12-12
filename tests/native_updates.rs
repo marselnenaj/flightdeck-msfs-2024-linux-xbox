@@ -157,3 +157,33 @@ fn update_capability_uses_local_presence_but_execution_still_verifies_checksum()
         flightdeck::game_install::verify_cli(&selected, &hash).unwrap();
     }
 }
+#[test]
+fn game_update_snapshot_keeps_repair_available_when_game_package_is_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("runtime");
+    write(&root.join("tools/play-msfs.sh"), b"#!/bin/sh\n");
+    fs::set_permissions(
+        root.join("tools/play-msfs.sh"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    write(&root.join("bin/xodus-cli"), b"cli");
+    fs::set_permissions(
+        root.join("bin/xodus-cli"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    files::private_dir(&root.join("games")).unwrap();
+    symlink(
+        temp.path().join("deleted-game"),
+        root.join("games/MSFS2024"),
+    )
+    .unwrap();
+    let app = Launcher::new(temp.path().join("state"), Some(root.to_str().unwrap())).unwrap();
+    let snap = game_update::snapshot(&app);
+    assert_eq!(snap["available"], true, "{snap}");
+    assert_eq!(snap["can_check"], false, "{snap}");
+    assert_eq!(snap["can_repair"], true, "{snap}");
+    assert!(snap["installed_version"].is_null(), "{snap}");
+}

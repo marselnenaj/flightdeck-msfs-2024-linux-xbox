@@ -126,6 +126,22 @@ pub fn preflight(data: &Value, ctx: &Context) -> Result<Value> {
     )
 }
 pub fn prepare(plan: &Value, ctx: &Context, xdg: Option<&Path>) -> Result<PathBuf> {
+    prepare_with_workspace(plan, ctx, xdg, None)
+}
+pub fn prepare_self_contained(
+    plan: &Value,
+    ctx: &Context,
+    xdg: Option<&Path>,
+    workspace: &Path,
+) -> Result<PathBuf> {
+    prepare_with_workspace(plan, ctx, xdg, Some(workspace))
+}
+fn prepare_with_workspace(
+    plan: &Value,
+    ctx: &Context,
+    xdg: Option<&Path>,
+    workspace: Option<&Path>,
+) -> Result<PathBuf> {
     let dest = PathBuf::from(string(plan, "destination_path")?);
     require(
         !files::exists(&dest),
@@ -136,25 +152,17 @@ pub fn prepare(plan: &Value, ctx: &Context, xdg: Option<&Path>) -> Result<PathBu
             .ok_or(Error::Invalid("Ungültiger Zielpfad."))?,
         ".flightdeck-setup-",
     )?;
+    let mut relocated: Vec<(PathBuf, PathBuf)> = Vec::new();
     let result = (|| {
         for name in ["private", "local", "games", "bin"] {
             files::private_dir(&stage.join(name))?;
-        }
-        if let Some(xdg) = xdg {
-            require(xdg.is_absolute(), "Ungültiger privater Downloadordner.")?;
-            files::directory(xdg, true)?;
-            std::os::unix::fs::symlink(xdg, stage.join("private/xdg"))?;
         }
         resources::install_scripts(&stage.join("tools"))?;
         let game = chosen(plan)?;
         let runner = Path::new(string(plan, "runner_path")?);
         let prefix = Path::new(string(plan, "prefix_path")?);
         let artifacts = Path::new(string(plan, "artifacts_path")?);
-        std::os::unix::fs::symlink(
-            string(plan, "game_path")?,
-            stage.join("games").join(game.directory()),
-        )?;
-        std::os::unix::fs::symlink(runner, stage.join("runner"))?;
+        let game_source = Path::new(string(plan, "game_path")?);
         ctx.progress("Wine-Umgebung wird unabhängig kopiert. Das kann einige Minuten dauern …");
         let fresh = stage.join("local/msfs-prefix");
         process::copy_tree(prefix, &fresh, &ctx.cancel)?;
@@ -207,19 +215,73 @@ pub fn prepare(plan: &Value, ctx: &Context, xdg: Option<&Path>) -> Result<PathBu
             &stage.join("private/runtime.json"),
             &json!({"format":1,"game_id":game.id(),"market":plan["market"],"local_saves":local}),
         )?;
-        files::atomic_json(
-            &stage.join("private/import-manifest.json"),
-            &json!({"format":1,"artifacts":plan["manifest"],"original_runtime_sha256":plan["original_hash"],"runtime_files":scripts,"local_saves":local,"inputs":inputs}),
-        )?;
         if local {
             files::private_dir(&stage.join("private/local-saves"))?;
             files::atomic(&stage.join("private/local-saves.enabled"), b"local-only\n")?;
         }
         ctx.interrupted()?;
-        ctx.progress("Vollständige Runtime wird übernommen …");
-        tx::publish(&stage, &dest)?;
+        if let Some(work) = workspace {
+            // Move the downloaded game, runner and XDG directory into the
+            // runtime before publication so the installation never depends on
+            // a hidden sibling `.flightdeck-install-*` workspace.
+            let runner_name = runner
+                .file_name()
+                .ok_or(Error::Invalid("Ungültiger Proton-Runnerpfad."))?;
+            let staged_game = stage.join("private/installed-game");
+            tx::publish(game_source, &staged_game)?;
+            relocated.push((game_source.to_path_buf(), staged_game));
+            let runners_dir = stage.join("local/installed-runner");
+            files::private_dir(&runners_dir)?;
+            let staged_runner = runners_dir.join(runner_name);
+            tx::publish(runner, &staged_runner)?;
+            relocated.push((runner.to_path_buf(), staged_runner));
+            if let Some(xdg) = xdg {
+                require(xdg.is_absolute(), "Ungültiger privater Downloadordner.")?;
+                files::directory(xdg, true)?;
+                let staged_xdg = stage.join("private/xdg");
+                tx::publish(xdg, &staged_xdg)?;
+                relocated.push((xdg.to_path_buf(), staged_xdg));
+            }
+            std::os::unix::fs::symlink(
+                Path::new("../private/installed-game"),
+                stage.join("games").join(game.directory()),
+            )?;
+            std::os::unix::fs::symlink(
+                Path::new("local/installed-runner").join(runner_name),
+                stage.join("runner"),
+            )?;
+            inputs["game"] = json!(dest.join("private/installed-game"));
+            inputs["runner"] = json!(dest.join("local/installed-runner").join(runner_name));
+            files::atomic_json(
+                &stage.join("private/import-manifest.json"),
+                &json!({"format":1,"artifacts":plan["manifest"],"original_runtime_sha256":plan["original_hash"],"runtime_files":scripts,"local_saves":local,"inputs":inputs}),
+            )?;
+            ctx.progress("Vollständige Runtime wird übernommen …");
+            tx::publish(&stage, &dest)?;
+            relocated.clear();
+            if let Ok(id) = crate::owned_tree::identity(work) {
+                let _ = crate::owned_tree::remove(work, id);
+            }
+        } else {
+            if let Some(xdg) = xdg {
+                require(xdg.is_absolute(), "Ungültiger privater Downloadordner.")?;
+                files::directory(xdg, true)?;
+                std::os::unix::fs::symlink(xdg, stage.join("private/xdg"))?;
+            }
+            std::os::unix::fs::symlink(game_source, stage.join("games").join(game.directory()))?;
+            std::os::unix::fs::symlink(runner, stage.join("runner"))?;
+            files::atomic_json(
+                &stage.join("private/import-manifest.json"),
+                &json!({"format":1,"artifacts":plan["manifest"],"original_runtime_sha256":plan["original_hash"],"runtime_files":scripts,"local_saves":local,"inputs":inputs}),
+            )?;
+            ctx.progress("Vollständige Runtime wird übernommen …");
+            tx::publish(&stage, &dest)?;
+        }
         Ok(dest)
     })();
+    for (source, staged) in relocated.into_iter().rev() {
+        let _ = tx::publish(&staged, &source);
+    }
     if stage.exists() {
         let _ = fs::remove_dir_all(&stage);
     }
@@ -519,10 +581,11 @@ pub fn check(app: &Arc<Launcher>, data: &Value) -> Result<Value> {
                 let report=crate::integrity::verify(&game.path(root),&ctx.cancel,|r|ctx.update(json!({"progress":(r.checked*100).checked_div(r.total).unwrap_or(0)})))?;
                 return Ok(json!({"state":"complete","phase":"complete","integrity_result":report,"progress":100,"message":if report.healthy{"Dateiprüfung abgeschlossen. Alle geprüften Dateien stimmen überein."}else{"Dateiprüfung abgeschlossen. Fehlende, veränderte oder unlesbare Dateien wurden gefunden."}}));
             }
-            let plan=match data["mode"].as_str(){Some("existing")=>{let path=runtime::validate(string(&data,"runtime_path")?)?;let checks=runtime::checks(Some(&path));ctx.update(json!({"checks":checks}));require(checks.iter().all(|v|v["ok"]==true),"Die ausgewählte Runtime ist noch nicht startbereit.")?;json!({"mode":"existing","runtime_path":path})},Some("prepare")=>preflight(&data,&ctx)?,Some("update")=>crate::game_update::check(&ctx,&data)?,_=>preflight_install(&data,&ctx)?};
+            let plan=match data["mode"].as_str(){Some("existing")=>{let path=runtime::validate(string(&data,"runtime_path")?)?;runtime::heal_links(&path);let checks=runtime::checks(Some(&path));ctx.update(json!({"checks":checks}));require(checks.iter().all(|v|v["ok"]==true),"Die ausgewählte Runtime ist noch nicht startbereit.")?;json!({"mode":"existing","runtime_path":path})},Some("prepare")=>preflight(&data,&ctx)?,Some("update")=>crate::game_update::check(&ctx,&data)?,_=>preflight_install(&data,&ctx)?};
             ctx.interrupted()?;ctx.launcher.lock().plans.insert("setup".into(),plan.clone());
             if plan["mode"]=="update"{
-                let newer=game_package::version(string(&plan["latest"],"version")?)?>game_package::version(string(&plan["current"],"version")?)?;let repair=data["operation"]=="repair";let ready=newer||repair;
+                let newer=plan["current"]["version"].as_str().map(|v|Ok::<bool,Error>(game_package::version(string(&plan["latest"],"version")?)?>game_package::version(v)?)).transpose()?.unwrap_or(false);
+                let repair=data["operation"]=="repair";let ready=newer||repair;
                 return Ok(json!({"state":if ready{"ready"}else{"complete"},"phase":if ready{"ready"}else{"complete"},"installed_version":plan["current"]["version"],"latest_version":plan["latest"]["version"],"update_available":newer,"auth_required":false,"progress":100,"message":if repair{"Die vollständige Reparatur ist vorbereitet. Das Store-Basispaket wird nach Bestätigung neu heruntergeladen."}else if newer{"Eine neue Spielversion ist verfügbar. Das Update kann gestartet werden."}else{"Die installierte Spielversion ist aktuell."}}));
             }
             Ok(json!({"state":"ready","phase":"ready","message":"Prüfung abgeschlossen. Die Einrichtung kann gestartet werden.","progress":100,"runtime_path":if plan["mode"]=="existing"{plan["runtime_path"].clone()}else{plan["destination_path"].clone()},"market":plan["market"],"prefix_bytes":plan["prefix_bytes"]}))
@@ -554,7 +617,7 @@ pub fn start(app: &Arc<Launcher>, id: &str) -> Result<Value> {
                 Some("install")=>{let plan=preflight_install(&plan,&ctx)?;ctx.update(json!({"phase":"bootstrap"}));let built=bootstrap::obtain(&ctx,Path::new(string(&plan,"destination_path")?))?;
                     let work=PathBuf::from(string(&built,"workspace")?);let game=chosen(&plan)?;let game_path=work.join("game");let xdg=work.join("xdg");
                     crate::game_install::download(crate::game_install::Request{cli:Path::new(string(&built,"cli")?),expected:string(&built,"cli_sha256")?,destination:&game_path,market:string(&plan,"market")?,xdg:&xdg,features:&built["cli_features"],sign_in:true,expected_package:None,game},&ctx)?;
-                    ctx.update(json!({"phase":"provision"}));let mut inputs=plan.clone();for key in ["artifacts_path","runner_path","prefix_path"]{inputs[key]=built[key].clone();}inputs["game_path"]=json!(game_path);inputs["mode"]=json!("prepare");let prepared=preflight(&inputs,&ctx)?;prepare(&prepared,&ctx,Some(&xdg))?
+                    ctx.update(json!({"phase":"provision"}));let mut inputs=plan.clone();for key in ["artifacts_path","runner_path","prefix_path"]{inputs[key]=built[key].clone();}inputs["game_path"]=json!(game_path);inputs["mode"]=json!("prepare");let prepared=preflight(&inputs,&ctx)?;prepare_self_contained(&prepared,&ctx,Some(&xdg),&work)?
                 },_=>return Err(Error::Invalid("Ungültiger Einrichtungsplan."))};
             ctx.launcher.activate(&ctx,&path)?;Ok(json!({"state":"complete","phase":"complete","message":"Runtime eingerichtet und im Launcher ausgewählt.","progress":100,"runtime_path":path,"can_pause":false,"can_resume":false,"transfer":null}))
         })).unwrap_or(Err(Error::Invalid("Die Einrichtung wurde unerwartet beendet.")));

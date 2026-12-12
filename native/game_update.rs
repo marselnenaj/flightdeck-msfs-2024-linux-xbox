@@ -152,10 +152,25 @@ pub fn check(ctx: &Context, data: &Value) -> Result<Value> {
             "Für eine vollständige Reparatur mit Prüfnachweis bitte das aktuelle Flightdeck-Paket installieren.",
         )?;
     }
+    let operation = data["operation"].as_str().unwrap_or("update");
+    let repair = operation == "repair";
     let game = Game::for_runtime(root)?;
-    let current = integrity::installed_identity(&game.path(root), game)?;
-    let target = game.path(root).canonicalize()?;
-    no_user_packages(root, &target)?;
+    let (current, target) = match (
+        integrity::installed_identity(&game.path(root), game),
+        game.path(root).canonicalize(),
+    ) {
+        (Ok(identity), Ok(target)) => {
+            no_user_packages(root, &target)?;
+            (Some(identity), Some(target))
+        }
+        (Err(_), Ok(target)) if repair => {
+            no_user_packages(root, &target)?;
+            (None, Some(target))
+        }
+        (_, Err(error)) if repair && error.kind() == std::io::ErrorKind::NotFound => (None, None),
+        (Err(error), _) => return Err(error),
+        (_, Err(error)) => return Err(error.into()),
+    };
     let market = configured_market(root)?;
     let sign_in = data
         .get("sign_in")
@@ -186,13 +201,15 @@ pub fn check(ctx: &Context, data: &Value) -> Result<Value> {
     ctx.update(json!({"phase":"package_check"}));
     ctx.progress("Installierte Spielversion und aktuelle Store-Paketversion werden geprüft …");
     let latest = package_info(&cli, &hash, root, game, &market, &ctx.cancel)?;
-    require(
-        game_package::version(string(&latest, "version")?)?
-            >= game_package::version(&current.version)?,
-        "Der Store liefert eine ältere Spielversion. Es wird kein Downgrade durchgeführt.",
-    )?;
+    if let Some(current) = &current {
+        require(
+            game_package::version(string(&latest, "version")?)?
+                >= game_package::version(&current.version)?,
+            "Der Store liefert eine ältere Spielversion. Es wird kein Downgrade durchgeführt.",
+        )?;
+    }
     Ok(
-        json!({"mode":"update","runtime_path":root,"current":current,"game_target":target,"latest":latest,"cli":cli,"cli_hash":hash,"features":features,"market":market,"operation":data["operation"].as_str().unwrap_or("update")}),
+        json!({"mode":"update","runtime_path":root,"current":current,"game_target":target,"latest":latest,"cli":cli,"cli_hash":hash,"features":features,"market":market,"operation":operation}),
     )
 }
 pub fn package_info(
@@ -283,8 +300,29 @@ fn still_current(ctx: &Context, plan: &Value) -> Result<()> {
     let root = ctx.root()?;
     let game = Game::for_runtime(root)?;
     require(
-        ctx.launcher.lock().runtime.as_deref() == Some(root)
-            && game.path(root).canonicalize()? == Path::new(string(plan, "game_target")?)
+        ctx.launcher.lock().runtime.as_deref() == Some(root),
+        "Das installierte Spiel hat sich geändert. Bitte Updates erneut prüfen.",
+    )?;
+    if plan["operation"] == "repair" && plan["current"].is_null() {
+        if let Some(expected) = plan["game_target"].as_str() {
+            require(
+                game.path(root).canonicalize()? == Path::new(expected),
+                "Das installierte Spiel hat sich geändert. Bitte Updates erneut prüfen.",
+            )?;
+            no_user_packages(root, Path::new(expected))?;
+        } else {
+            require(
+                matches!(
+                    game.path(root).canonicalize(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                ),
+                "Das installierte Spiel hat sich geändert. Bitte Updates erneut prüfen.",
+            )?;
+        }
+        return Ok(());
+    }
+    require(
+        game.path(root).canonicalize()? == Path::new(string(plan, "game_target")?)
             && serde_json::to_value(integrity::installed_identity(&game.path(root), game)?)?
                 == plan["current"],
         "Das installierte Spiel hat sich geändert. Bitte Updates erneut prüfen.",
@@ -333,12 +371,20 @@ pub fn install(ctx: &Context, plan: &Value) -> Result<PathBuf> {
     ctx.update(json!({"phase":"verify_update"}));
     ctx.progress("Die heruntergeladene Spielversion wird vor dem Wechsel geprüft …");
     let identity = game_package::installed(&downloaded, game)?;
-    let mut expected: Identity = serde_json::from_value(plan["current"].clone())?;
-    expected.version = string(&plan["latest"], "version")?.into();
-    require(
-        identity == expected,
-        "Das heruntergeladene Paket passt nicht zur geprüften Spielidentität und Version. Die bisherige Version bleibt aktiv.",
-    )?;
+    let repairing_missing = plan["operation"] == "repair" && plan["current"].is_null();
+    if repairing_missing {
+        require(
+            identity.version == string(&plan["latest"], "version")?,
+            "Das heruntergeladene Paket passt nicht zur geprüften Spielidentität und Version. Die bisherige Version bleibt aktiv.",
+        )?;
+    } else {
+        let mut expected: Identity = serde_json::from_value(plan["current"].clone())?;
+        expected.version = string(&plan["latest"], "version")?.into();
+        require(
+            identity == expected,
+            "Das heruntergeladene Paket passt nicht zur geprüften Spielidentität und Version. Die bisherige Version bleibt aktiv.",
+        )?;
+    }
     ctx.interrupted()?;
     still_current(ctx, plan)?;
     let previous = root.join("games").join(format!(
@@ -347,6 +393,24 @@ pub fn install(ctx: &Context, plan: &Value) -> Result<PathBuf> {
         uuid::Uuid::new_v4().simple()
     ));
     std::os::unix::fs::symlink(&downloaded, &previous)?;
+    let active = game.path(root);
+    if repairing_missing {
+        ctx.interrupted()?;
+        ctx.begin_commit(
+            "switch_update",
+            "Die geprüfte Spielversion wird atomar aktiviert …",
+        )?;
+        let result = if fs::symlink_metadata(&active).is_ok() {
+            tx::exchange(&previous, &active)
+        } else {
+            tx::publish(&previous, &active)
+        };
+        if result.is_err() {
+            let _ = fs::remove_file(&previous);
+        }
+        result?;
+        return Ok(root.into());
+    }
     let record = root.join("private/game-update.json");
     let pending = root.join("private/game-update-pending.json");
     let mut old_record = if files::exists(&record) {
@@ -461,18 +525,27 @@ pub fn snapshot(app: &Launcher) -> Value {
         let game = Game::for_runtime(&root)?;
         let usable = integrity::available(&game.path(&root));
         value["integrity"] = json!({"available":usable,"unavailable_reason":if usable{""}else{"Für diese Installation fehlt ein vollständiger Download-Prüfnachweis. Eine vollständige Reparatur erstellt ihn; vorhandene Dateien werden nicht als fehlerfreie Vorlage übernommen."},"can_check":usable&&!busy,"result":null});
-        value["installed_version"] =
-            json!(integrity::installed_identity(&game.path(&root), game)?.version);
+        let current = integrity::installed_identity(&game.path(&root), game);
         let (_, _, features) = tools(&root, false)?;
-        value["available"] = json!(true);
-        value["unavailable_reason"] = json!("");
-        value["can_check"] = json!(!busy);
-        value["can_repair"] = json!(
-            !busy
-                && features
-                    .as_array()
-                    .is_some_and(|v| v.iter().any(|v| v == "streaming-integrity-index-v1"))
-        );
+        let repair_supported = features
+            .as_array()
+            .is_some_and(|v| v.iter().any(|v| v == "streaming-integrity-index-v1"));
+        match current {
+            Ok(identity) => {
+                value["installed_version"] = json!(identity.version);
+                value["available"] = json!(true);
+                value["unavailable_reason"] = json!("");
+                value["can_check"] = json!(!busy);
+                value["can_repair"] = json!(!busy && repair_supported);
+            }
+            Err(error) if repair_supported => {
+                value["available"] = json!(true);
+                value["unavailable_reason"] = json!(error.to_string());
+                value["can_check"] = json!(false);
+                value["can_repair"] = json!(!busy);
+            }
+            Err(error) => return Err(error),
+        }
         Ok(())
     })();
     if let Err(error) = result {

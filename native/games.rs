@@ -62,6 +62,17 @@ impl Game {
         let path = runtime.join("private/runtime.json");
         let value = match files::json::<serde_json::Map<String, serde_json::Value>>(&path, 65536) {
             Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                if Self::Msfs2020
+                    .path(runtime)
+                    .join(Self::Msfs2020.executable())
+                    .is_file()
+                    && !Self::Msfs2024
+                        .path(runtime)
+                        .join(Self::Msfs2024.executable())
+                        .is_file()
+                {
+                    return Ok(Self::Msfs2020);
+                }
                 return Ok(Self::Msfs2024);
             }
             other => other?,

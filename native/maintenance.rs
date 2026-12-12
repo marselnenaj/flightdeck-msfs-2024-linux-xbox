@@ -85,14 +85,18 @@ fn idle(ctx: &Context) -> Result<()> {
 }
 fn game_entries(root: &Path) -> Result<Vec<PathBuf>> {
     let game = Game::for_runtime(root)?;
-    files::directory(&root.join("games"), false)?;
+    let games = root.join("games");
+    if !files::exists(&games) {
+        return Ok(Vec::new());
+    }
+    files::directory(&games, false)?;
     let pattern = regex::Regex::new(&format!(
         r"^\.{}-before-[0-9a-f]{{32}}$",
         regex::escape(game.directory())
     ))
     .expect("known game directory");
     let mut result = vec![game.path(root)];
-    let entries = fs::read_dir(root.join("games"))?
+    let entries = fs::read_dir(&games)?
         .take(10001)
         .collect::<std::io::Result<Vec<_>>>()?;
     require(entries.len() <= 10000, CHANGED)?;
@@ -114,7 +118,11 @@ pub fn packages(root: &Path, known: &BTreeMap<String, PathBuf>) -> Result<Vec<Pa
     )?;
     let mut result = Vec::new();
     for entry in game_entries(root)? {
-        let target = entry.canonicalize()?;
+        let target = match entry.canonicalize() {
+            Ok(target) => target,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         require(
             target != files::home()
                 && target != Path::new("/")
@@ -123,15 +131,28 @@ pub fn packages(root: &Path, known: &BTreeMap<String, PathBuf>) -> Result<Vec<Pa
                 && !root.join("private/local-saves").starts_with(&target),
             "Dieser Spielordner kann nicht sicher entfernt werden.",
         )?;
-        crate::integrity::installed_identity(&target, game)?;
+        crate::integrity::installed_identity(&target, game).map_err(|error| match error {
+            Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound => Error::Invalid(
+                "Im Spielordner fehlt die MSFS-Paketkonfiguration. Deaktiviere zum Entfernen die Option zum Löschen des Basisspiels.",
+            ),
+            other => other,
+        })?;
         require(
             !locations.iter().any(|(p, _)| p.starts_with(&target)),
             "Im Basisspiel liegen zusätzliche Pakete oder Add-ons. Verschiebe sie zuerst oder behalte die Spieldateien.",
         )?;
         for other in known.values().filter(|p| p.as_path() != root && p.exists()) {
+            if !other.join("games").is_dir() {
+                continue;
+            }
             for path in game_entries(other)? {
+                let other_target = match path.canonicalize() {
+                    Ok(other_target) => other_target,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error.into()),
+                };
                 require(
-                    path.canonicalize()? != target,
+                    other_target != target,
                     "Eine andere Installation verwendet diese Spieldateien. Wähle Spieldateien behalten.",
                 )?;
             }

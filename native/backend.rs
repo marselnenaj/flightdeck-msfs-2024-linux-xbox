@@ -161,6 +161,9 @@ impl Launcher {
         {
             known.insert(game.id().into(), root.clone());
         }
+        for path in known.values().chain(runtime.iter()) {
+            runtime::heal_links(path);
+        }
         let installation_report = crate::setup_diagnostics::load(&state_dir);
         let mut installations = crate::installations::load(&state_dir)?;
         let mut migrated = false;
@@ -305,6 +308,7 @@ impl Launcher {
     }
     pub fn configure(&self, path: &str) -> Result<Value> {
         let selected = runtime::validate(path)?;
+        runtime::heal_links(&selected);
         let mut s = self.lock();
         Self::idle(&mut s)?;
         let mut known = s.known.clone();
@@ -339,6 +343,7 @@ impl Launcher {
     }
     pub fn register(&self, path: &str) -> Result<Value> {
         let selected = runtime::validate(path)?;
+        runtime::heal_links(&selected);
         let game = Game::for_runtime(&selected)?;
         require(
             runtime::ready(&selected),
