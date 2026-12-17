@@ -149,6 +149,10 @@ impl Profile {
                 gsx::complete(&self.root),
                 "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
             )?;
+            require(
+                crate::sayintentions::complete(&self.root),
+                "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+            )?;
             files::directory(&self.prefix.join("drive_c"), false)?;
             require(
                 files::exists(&self.prefix.join("system.reg")),

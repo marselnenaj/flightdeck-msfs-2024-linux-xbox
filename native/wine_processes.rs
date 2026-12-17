@@ -45,6 +45,7 @@ pub fn session_process(name: &str) -> bool {
         || crate::gsx::COMPANIONS.contains(&name)
         || crate::navigraph::SIMLINK.contains(&name)
         || crate::mobiflight::PROCESSES.contains(&name)
+        || crate::sayintentions::PROCESSES.contains(&name)
         || INFRASTRUCTURE.contains(&name)
 }
 pub fn name(arguments: &[String]) -> String {
@@ -92,6 +93,16 @@ pub fn name(arguments: &[String]) -> String {
         || directory.as_deref() == Some(r"c:\programdata\fenix\app\webview2\ebwebview")
     {
         "fenix-webview2".into()
+    } else if flags.get("--webview-exe-name").is_some_and(|v| {
+        matches!(
+            v.as_str(),
+            "sayintentionsai.exe" | "sayintentionsupdater3.exe" | "sayintentions.exe"
+        )
+    }) || directory
+        .as_deref()
+        .is_some_and(|d| d.contains(r"\sayintentionsai\") || d.ends_with(r"\sayintentionsai"))
+    {
+        "sayintentions-webview2".into()
     } else {
         base
     }

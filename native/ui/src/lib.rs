@@ -136,6 +136,8 @@ pub enum Disclosure {
     OrbxManage,
     Mobiflight,
     MobiflightManage,
+    SayIntentions,
+    SayIntentionsManage,
     Cloud,
     Report,
     Diagnostics,
@@ -146,7 +148,12 @@ impl Disclosure {
     fn group(self) -> Option<u8> {
         match self {
             Self::Graphics | Self::Vr | Self::Proton | Self::Maintenance => Some(0),
-            Self::Fenix | Self::Gsx | Self::Navigraph | Self::Orbx | Self::Mobiflight => Some(1),
+            Self::Fenix
+            | Self::Gsx
+            | Self::Navigraph
+            | Self::Orbx
+            | Self::Mobiflight
+            | Self::SayIntentions => Some(1),
             _ => None,
         }
     }
@@ -168,6 +175,7 @@ pub enum HelpLink {
     Navigraph,
     Orbx,
     Mobiflight,
+    SayIntentions,
     Vr,
     Install,
 }
@@ -218,6 +226,7 @@ impl HelpLink {
             Self::Mobiflight => {
                 "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/blob/main/docs/mobiflight.md"
             }
+            Self::SayIntentions => "https://sayintentions.ai/",
             Self::Vr => {
                 "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/blob/main/docs/vr.md"
             }

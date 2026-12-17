@@ -18,18 +18,26 @@ pub fn status(app: &Launcher) -> Value {
         return json!({});
     };
     let mut game = steam_session::status(&mut s, &app.state_dir);
-    let gsx_complete =
-        crate::gsx::complete(&crate::addon_apps::Profile::steam(&app.state_dir, item.clone()).root);
+    let addon_root = crate::addon_apps::Profile::steam(&app.state_dir, item.clone()).root;
+    let gsx_complete = crate::gsx::complete(&addon_root);
+    let si_complete = crate::sayintentions::complete(&addon_root);
     let installed = item.validate().is_ok();
-    let available = installed && gsx_complete;
+    let available = installed && gsx_complete && si_complete;
     if !gsx_complete {
         game["can_start"] = json!(false);
         game["message"] =
             json!("Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.");
+    } else if !si_complete {
+        game["can_start"] = json!(false);
+        game["message"] =
+            json!("Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.");
     }
     let mut checks = json!([{"id":"steam","label":"Steam-Installation","ok":installed,"detail":if installed{"Vorhanden"}else{"Bibliothek getrennt oder Installation verschoben. Erneut suchen."}}]);
     if !gsx_complete && let Some(rows) = checks.as_array_mut() {
         rows.push(json!({"id":"gsx","label":"GSX","ok":false,"detail":"Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen."}));
+    }
+    if !si_complete && let Some(rows) = checks.as_array_mut() {
+        rows.push(json!({"id":"sayintentions","label":"SayIntentions.AI","ok":false,"detail":"Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen."}));
     }
     json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":true,"path":item.context(),"ready":available,"checks":checks,"game_id":item.game.id(),"game_name":item.game.name(),"source":"steam","installation_id":item.id,"installation_name":item.label(),"game_path":item.game_path(),"prefix":item.prefix(),"needs_first_launch":!item.prefix().join("system.reg").is_file(),"steam_client":match item.source{Source::Steam{client,..}=>Some(client),_=>None}},"versions":{},"capabilities":{"launch":true,"steam":true,"fenix":true,"xbox_setup":false,"xbox_cloud":false,"game_updates":"steam","graphics":"steam","vr":"steam"},"graphics":{"available":false},"vr":{"available":false,"mode":"off"},"game":game,"saves":{"available":false,"can_backup":false,"managed_by":"steam"},"setup":{"busy":s.active.is_some()},"cloud":{"enabled":false,"state":"idle","message":"Synchronisierung wird vom Spiel und Steam verwaltet."},"support":{"level":"beta","cloud_saves":false,"cloud_sync":"platform","automatic_cloud_sync":false}})
 }
@@ -46,6 +54,7 @@ pub fn get(app: &Arc<Launcher>, path: &str) -> Option<Result<Value>> {
         "/api/navigraph" => crate::navigraph::snapshot(app),
         "/api/orbx" => crate::orbx::snapshot(app),
         "/api/mobiflight" => crate::mobiflight::snapshot(app),
+        "/api/sayintentions" => crate::sayintentions::snapshot(app),
         "/api/setup" => json!({"job":null,"managed_by":"steam"}),
         "/api/game-update" => json!({"runtime_path":context,"managed_by":"steam","job":null}),
         "/api/cloud-saves" => {
@@ -88,6 +97,10 @@ pub fn post(app: &Arc<Launcher>, path: &str, data: &Value) -> Option<Result<Valu
         }
         p if p.starts_with("/api/mobiflight/") => {
             crate::mobiflight::start(app, p.rsplit('/').next().unwrap_or(""), data)
+        }
+        "/api/sayintentions/pick" => crate::sayintentions::pick(app),
+        p if p.starts_with("/api/sayintentions/") => {
+            crate::sayintentions::start(app, p.rsplit('/').next().unwrap_or(""), data)
         }
         p if p.starts_with("/api/gsx/") => {
             crate::gsx::start(app, p.rsplit('/').next().unwrap_or(""), data)

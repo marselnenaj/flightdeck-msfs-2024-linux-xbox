@@ -99,6 +99,8 @@ pub enum Action {
     NavigraphPick(&'static str),
     Orbx(&'static str),
     Mobiflight(&'static str),
+    SayIntentions(&'static str),
+    SayIntentionsPick,
     Proton,
     ProtonDefault,
     ProtonCancel,
@@ -729,6 +731,39 @@ impl App {
                     _ => return None,
                 }
             }
+            SayIntentions(op) => {
+                let data = self.data("sayintentions");
+                let enabled = self.fresh("sayintentions") && s(data, "runtime_path") == root;
+                let change = enabled && safe_idle && yes(data, "can_change");
+                body = json!({"runtime_path":root});
+                if let Some(token) = data["profile_token"].as_str() {
+                    body["profile_token"] = json!(token);
+                }
+                match *op {
+                    "prepare" => {
+                        let installer = self.forms.get("sayintentions_installer_path").trim();
+                        if !installer.is_empty() {
+                            body["installer_path"] = json!(installer);
+                        }
+                        (
+                            "sayintentions/prepare",
+                            change && data["state"] == "available",
+                        )
+                    }
+                    "open" => (
+                        "sayintentions/open",
+                        change && data["state"] == "available" && yes(data, "hub_installed"),
+                    ),
+                    "open-client" => (
+                        "sayintentions/open-client",
+                        change && data["state"] == "available" && yes(data, "client_installed"),
+                    ),
+                    "recover" => ("sayintentions/recover", change && yes(data, "can_recover")),
+                    "stop" => ("sayintentions/stop", enabled && yes(data, "can_stop")),
+                    _ => return None,
+                }
+            }
+            SayIntentionsPick => ("sayintentions/pick", safe_idle),
             NavigraphPick(app) => {
                 body = json!({"app":app});
                 ("navigraph/pick", safe_idle)

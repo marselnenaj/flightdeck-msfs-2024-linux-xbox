@@ -88,6 +88,7 @@ pub mod run_logs;
 pub mod runtime;
 pub mod save_history;
 pub mod save_state;
+pub mod sayintentions;
 pub mod server;
 pub mod setup;
 pub mod setup_diagnostics;

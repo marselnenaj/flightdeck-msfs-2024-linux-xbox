@@ -78,7 +78,14 @@ impl App {
             Page::Updates => keys.push("game-update"),
             Page::Saves => keys.push("cloud-saves"),
             Page::Mods => {
-                keys.extend(["fenix", "gsx", "navigraph", "orbx", "mobiflight"]);
+                keys.extend([
+                    "fenix",
+                    "gsx",
+                    "navigraph",
+                    "orbx",
+                    "mobiflight",
+                    "sayintentions",
+                ]);
                 if heavy
                     || !self.snapshot.contains_key("mods")
                     || model::active(&self.data("mods")["job"])
@@ -400,6 +407,15 @@ impl App {
                                         },
                                         path.to_string(),
                                     );
+                                }
+                            }
+                            Action::SayIntentionsPick if value["cancelled"] != true => {
+                                if let Some(path) =
+                                    value["path"].as_str().filter(|v| v.starts_with('/'))
+                                {
+                                    self.forms
+                                        .text
+                                        .insert("sayintentions_installer_path", path.to_string());
                                 }
                             }
                             Action::SetupCheck if self.forms.get("mode") == "existing" => {

@@ -246,7 +246,7 @@ fn discovery_returns_displayable_labels_for_steam_and_custom_runners() {
     runner(&custom.join("Proton für Tests"), "synthetic-unicode");
     let nexus_flat = temp
         .path()
-        .join(".local/share/nexus-launcher/runtimes/nexus-runtime-v0.5");
+        .join(".local/share/nexus/runtimes/nexus-runtime-v0.5");
     let nexus_nested = temp
         .path()
         .join(".local/share/nexus-launcher/runtimes/nexus-runtime-cachyos/20261216");

@@ -329,7 +329,10 @@ fn scan(runtime: &Path) -> Result<Vec<Writer>> {
                 .map(|value| String::from_utf8_lossy(value).into_owned())
                 .collect();
             let executable = crate::wine_processes::name(&arguments);
-            if executable.ends_with(".exe") || executable == "fenix-webview2" {
+            if executable.ends_with(".exe")
+                || executable == "fenix-webview2"
+                || executable == "sayintentions-webview2"
+            {
                 application = !crate::wine_processes::session_process(&executable);
                 name = executable.chars().take(64).collect();
             }

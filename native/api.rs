@@ -27,6 +27,7 @@ pub fn get(app: &Arc<Launcher>, path: &str) -> Option<Result<Value>> {
         "/api/navigraph" => Ok(crate::navigraph::snapshot(app)),
         "/api/orbx" => Ok(crate::orbx::snapshot(app)),
         "/api/mobiflight" => Ok(crate::mobiflight::snapshot(app)),
+        "/api/sayintentions" => Ok(crate::sayintentions::snapshot(app)),
         "/api/proton" => Ok(crate::proton::snapshot(app)),
         "/api/proton/discover" => {
             Ok(json!({"ok":true,"choices":crate::proton::discover(&crate::files::home())}))
@@ -97,6 +98,10 @@ pub fn post(app: &Arc<Launcher>, path: &str, data: &Value, locale: &str) -> Opti
         }
         path if path.starts_with("/api/mobiflight/") => {
             crate::mobiflight::start(app, path.rsplit('/').next().unwrap_or(""), data)
+        }
+        "/api/sayintentions/pick" => crate::sayintentions::pick(app),
+        path if path.starts_with("/api/sayintentions/") => {
+            crate::sayintentions::start(app, path.rsplit('/').next().unwrap_or(""), data)
         }
         "/api/navigraph/pick" => crate::navigraph::pick(app, data),
         path if path.starts_with("/api/navigraph/") => {

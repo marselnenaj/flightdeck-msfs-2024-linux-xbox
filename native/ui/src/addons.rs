@@ -1043,6 +1043,137 @@ impl App {
         self.disclosure(Disclosure::Orbx, "Orbx Central", self.t(title), content)
     }
 
+    pub(crate) fn sayintentions_card(&self) -> Element<'_, Message> {
+        let raw = self.data("sayintentions");
+        let current = self.fresh("sayintentions") && s(raw, "runtime_path") == self.runtime();
+        let data = if current { raw } else { &Value::Null };
+        let active = model::active(&data["job"]);
+        let prepared = yes(data, "prepared");
+        let hub_installed = yes(data, "hub_installed");
+        let client_installed = yes(data, "client_installed");
+        let packages: Vec<&str> = data["community_packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let title = if active {
+            match data["job"]["operation"].as_str() {
+                Some("open" | "open-client") => "SayIntentions.AI ist geöffnet",
+                Some("recover") => "SayIntentions-Profil wird wiederhergestellt …",
+                _ => "SayIntentions.AI wird eingerichtet …",
+            }
+        } else if yes(data, "can_recover") {
+            "SayIntentions-Einrichtung unterbrochen"
+        } else if prepared && client_installed {
+            "SayIntentions.AI eingerichtet · Flugbetrieb unbestätigt"
+        } else if prepared {
+            "Update Hub bereit · Im Hub anmelden"
+        } else {
+            "SayIntentions.AI-Einrichtung"
+        };
+        let mut content = column![self.paragraph(self.tr(
+            "SayIntentions.AI läuft im vorhandenen Windows-Profil dieser MSFS-Installation. Flightdeck installiert .NET 4.8, Visual C++, WebView2 und den Update Hub in einer isolierten Profilkopie, damit dein Proton-/Wine-Profil geschützt bleibt.",
+            "SayIntentions.AI runs in this MSFS installation's existing Windows profile. Flightdeck installs .NET 4.8, Visual C++, WebView2 and the Update Hub in an isolated profile copy so your Proton/Wine prefix stays safe."
+        ))]
+        .spacing(14);
+        if current {
+            content = content.push(self.addon_feedback(data));
+            if yes(data, "can_recover") {
+                content = content.push(self.addon_action(
+                    "Vorheriges Profil wiederherstellen",
+                    SayIntentions("recover"),
+                ));
+            } else if data["state"] == "available" {
+                content = content.push(self.addon_facts(&[
+                    (".NET 4.8", yes(data, "dotnet_ready")),
+                    ("Visual C++ x64", yes(data, "vc_runtime_ready")),
+                    ("WebView2", yes(data, "webview2_ready")),
+                    ("Update Hub", hub_installed),
+                    ("Client", client_installed),
+                ]));
+                if !packages.is_empty() {
+                    content = content.push(self.paragraph(format!(
+                        "{}: {}",
+                        self.tr(
+                            "SayIntentions-Pakete im Community-Ordner",
+                            "SayIntentions packages in the Community folder"
+                        ),
+                        packages.join(", ")
+                    )));
+                }
+                if !yes(data, "can_change") && !yes(data, "running") && !active {
+                    content = content.push(self.paragraph(self.tr(
+                        "Beende MSFS und andere laufende Aufgaben, bevor du SayIntentions.AI einrichtest oder öffnest.",
+                        "Close MSFS and other running tasks before setting up or opening SayIntentions.AI.",
+                    )));
+                }
+                if yes(data, "can_stop") {
+                    content = content.push(
+                        self.addon_action("SayIntentions.AI schließen", SayIntentions("stop")),
+                    );
+                } else if !active && !yes(data, "running") {
+                    if !prepared {
+                        content = content.push(self.addon_action(
+                            "SayIntentions.AI vorbereiten",
+                            SayIntentions("prepare"),
+                        ));
+                    } else if client_installed {
+                        content =
+                            content.push(self.addon_action(
+                                "SayIntentions.AI öffnen",
+                                SayIntentions("open-client"),
+                            ));
+                    } else {
+                        content = content.push(self.addon_action(
+                            "SayIntentions-Update-Hub öffnen",
+                            SayIntentions("open"),
+                        ));
+                    }
+                }
+                let mut manage = column![
+                    self.input(
+                        "Optional: eigener Update-Hub-Installer (.exe)",
+                        "sayintentions_installer_path",
+                        "/home/…/SayIntentionsAI_UpdateHub.exe",
+                        Some(SayIntentionsPick),
+                    ),
+                    self.action(
+                        "SayIntentions-Einrichtung prüfen / reparieren",
+                        SayIntentions("prepare"),
+                    ),
+                ]
+                .spacing(14);
+                if hub_installed && client_installed {
+                    manage = manage.push(
+                        self.action("SayIntentions-Update-Hub öffnen", SayIntentions("open")),
+                    );
+                }
+                manage = manage
+                    .push(self.job("sayintentions"))
+                    .push(self.help_link("SayIntentions.AI-Website", HelpLink::SayIntentions));
+                content = content.push(self.disclosure(
+                    Disclosure::SayIntentionsManage,
+                    self.tr("Verwalten & reparieren", "Manage & repair"),
+                    "",
+                    manage,
+                ));
+            }
+        } else {
+            content = content.push(self.paragraph(self.tr(
+                "Der Status dieser Installation ist noch nicht verfügbar. Lade ihn erneut, bevor du die Einrichtung fortsetzt.",
+                "The status of this installation is not available yet. Refresh before continuing setup.",
+            )));
+        }
+        content = content.push(self.refresh_button());
+        self.disclosure(
+            Disclosure::SayIntentions,
+            "SayIntentions.AI",
+            self.t(title),
+            content,
+        )
+    }
+
     pub(crate) fn community_card(&self) -> Element<'_, Message> {
         let mods = self.data("mods");
         let mut inventory = column![
@@ -1129,7 +1260,7 @@ impl App {
     pub(crate) fn mods_page(&self) -> Element<'_, Message> {
         column![self.heading(self.t("Deine Add-ons").to_string()),
             self.paragraph(self.t("Öffne die Einrichtung eines Add-ons oder verwalte unten deinen Community-Ordner.").to_string()),
-            self.fenix_card(),self.gsx_card(),self.navigraph_card(),self.orbx_card(),self.mobiflight_card(),self.community_card(),
+            self.fenix_card(),self.gsx_card(),self.navigraph_card(),self.orbx_card(),self.mobiflight_card(),self.sayintentions_card(),self.community_card(),
             self.paragraph(self.tr("Fenix und GSX vollständig deinstallieren: Öffne den jeweiligen offiziellen Installer oben. Das Entfernen eines Community-Eintrags entfernt keine Windows-Begleitprogramme.","To fully uninstall Fenix or GSX, open its official installer above. Removing a Community entry does not uninstall Windows companion applications.")),
             self.paragraph(self.t("Diese Liste zeigt Dateien im Community-Ordner. Sie bestätigt weder eine Lizenz noch die Kompatibilität eines Add-ons mit MSFS oder Linux.").to_string())].spacing(16).into()
     }

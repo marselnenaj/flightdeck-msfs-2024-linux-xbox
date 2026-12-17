@@ -76,6 +76,10 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
         gsx::complete(root),
         "GSX setup is incomplete. Recover it under Mods in Flightdeck before starting MSFS.",
     )?;
+    require(
+        crate::sayintentions::complete(root),
+        "SayIntentions setup is incomplete. Recover it under Mods in Flightdeck before starting MSFS.",
+    )?;
     let prefix = root.join("local/msfs-prefix");
     for (key, value) in [
         ("WINEPREFIX", prefix.to_string_lossy().into_owned()),
@@ -352,6 +356,7 @@ impl Drop for Session<'_> {
             if crate::mobiflight::startup_enabled(self.root) {
                 companions.extend(crate::mobiflight::PROCESSES);
             }
+            companions.extend(crate::sayintentions::PROCESSES);
             if let Err(error) = wine_processes::stop(self.root, &companions) {
                 eprintln!("Windows process cleanup did not finish: {error}");
             }

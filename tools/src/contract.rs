@@ -162,6 +162,7 @@ fn checks(client: &Client, work: &Path) -> Result<usize> {
         "/api/navigraph",
         "/api/orbx",
         "/api/mobiflight",
+        "/api/sayintentions",
         "/api/mods",
         "/api/game-update",
         "/api/diagnostics",

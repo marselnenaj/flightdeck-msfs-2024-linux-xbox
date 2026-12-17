@@ -457,8 +457,10 @@ pub fn discover(home: &Path) -> Vec<Value> {
     }
     // Also discover Nexus Launcher managed runtimes (flat or <family>/<release>).
     for dir in [
+        ".local/share/nexus/runtimes",
         ".local/share/nexus-launcher/runtimes",
         ".local/share/xodus-nexus/runtimes",
+        ".var/app/com.nexuslauncher.NexusLauncher/.local/share/nexus/runtimes",
         ".var/app/com.nexuslauncher.NexusLauncher/.local/share/nexus-launcher/runtimes",
     ]
     .map(|v| home.join(v))

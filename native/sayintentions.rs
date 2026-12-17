@@ -1,0 +1,957 @@
+// SPDX-License-Identifier: MIT
+//! Official SayIntentions.AI setup in retained Wine copies; sign-in and subscriptions stay with SayIntentions.AI.
+use crate::{
+    Error, Result,
+    addon_apps::{self, Profile},
+    backend::{Context, Launcher, string},
+    bootstrap,
+    error::require,
+    fenix, fenix_setup, files, framework, framework_repair, process, runtime, transaction as tx,
+    wine::{StagedWine, Wine},
+    wine_processes,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+
+pub const MARKER: &str = "private/sayintentions-setup.json";
+const PROGRAM: &str = "drive_c/Program Files/SayIntentions.AI";
+const UPDATER_EXE: &str = "SayIntentionsUpdater3.exe";
+const CLIENT_EXES: &[&str] = &[
+    "SayIntentionsAI.exe",
+    "SayIntentionsAI/SayIntentionsAI.exe",
+    "MainApp/SayIntentionsAI.exe",
+    "sayintentions.exe",
+];
+pub const PROCESSES: &[&str] = &[
+    "sayintentionsupdater3.exe",
+    "sayintentionsai.exe",
+    "sayintentions.exe",
+    "sayintentions-webview2",
+];
+
+pub const UPDATE_HUB_URL: &str = "https://cdn.sayintentions.ai/cdn/SayIntentionsAI_UpdateHub.exe";
+pub const UPDATE_HUB_SHA256: &str =
+    "0b8d17b81935bc2c23497008ad7fa49df3cd4c4d1b1bce646ecef73acb7d78d6";
+pub const VCREDIST_X64_URL: &str = "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe";
+pub const VCREDIST_X64_SHA256: &str =
+    "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b";
+pub const WEBVIEW2_X64_URL: &str = "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/43207df9-e138-4c66-b6d4-73b5f82d6702/MicrosoftEdgeWebView2RuntimeInstallerX64.exe";
+pub const WEBVIEW2_X64_SHA256: &str =
+    "00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb";
+
+const WEBVIEW2_GUID: &str = "{f3017226-fe2a-4295-8bdf-00c3a9a7e4c5}";
+const WEBVIEW2_EXTRA_FLAGS: &[&str] = &[
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-gpu-compositing",
+    "--disable-features=HideCursorWhileTyping",
+];
+// Windows exit codes truncated to low byte under Wine: 0 = success,
+// 194 = ERROR_SUCCESS_REBOOT_REQUIRED (3010), 102 = ERROR_PRODUCT_VERSION (1638, newer installed).
+const RUNTIME_INSTALLER_CODES: &[i32] = &[0, 194, 102];
+const INCOMPLETE: &str =
+    "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.";
+
+fn contained(path: &Path, prefix: &Path) -> Result<()> {
+    require(
+        path.canonicalize()?.starts_with(prefix.canonicalize()?),
+        "Der SayIntentions-Ordner muss im ausgewählten Windows-Profil liegen.",
+    )
+}
+
+fn executable_file(path: &Path) -> Result<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let len = files::open_at(rustix::fs::CWD, path, false, false)?
+        .metadata()?
+        .len();
+    require(
+        len > 0 && len <= 512 * 1024 * 1024,
+        "Ungültige SayIntentions-Programmdatei.",
+    )?;
+    Ok(true)
+}
+
+/// Validate a user-picked local installer binary (regular file, bounded size, valid PE header).
+pub fn validate_installer(path: &Path) -> Result<PathBuf> {
+    require(
+        path.is_absolute(),
+        "Wähle eine gültige SayIntentions-Installer-Datei (.exe).",
+    )?;
+    let resolved = path.canonicalize()?;
+    let mut file = files::open_at(rustix::fs::CWD, &resolved, false, false)?;
+    let len = file.metadata()?.len();
+    require(
+        (256..=256 * 1024 * 1024).contains(&len),
+        "Die gewählte SayIntentions-Installer-Datei ist ungültig.",
+    )?;
+    let mut header = vec![0u8; (len as usize).min(4096)];
+    file.read_exact(&mut header)?;
+    let valid_pe = framework::is_native_pe_header(&header, framework::PE_MACHINE_AMD64)
+        || framework::is_native_pe_header(&header, framework::PE_MACHINE_I386);
+    require(
+        valid_pe,
+        "Die gewählte Datei ist kein gültiger Windows-Installer für SayIntentions.AI.",
+    )?;
+    Ok(resolved)
+}
+
+/// Locate the SayIntentions.AI installation folder if exactly one valid copy exists.
+pub fn manager(prefix: &Path) -> Result<Option<PathBuf>> {
+    let mut candidates = vec![
+        prefix.join(PROGRAM),
+        prefix.join("drive_c/Program Files (x86)/SayIntentions.AI"),
+    ];
+    if prefix.join("drive_c/users").is_dir() {
+        for user in fenix_setup::user_folders(prefix)? {
+            candidates.push(user.join("AppData/Local/SayIntentions.AI"));
+            candidates.push(user.join("AppData/Local/Programs/SayIntentions.AI"));
+        }
+    }
+    let mut found = BTreeSet::new();
+    for path in candidates {
+        if executable_file(&path.join(UPDATER_EXE))? {
+            contained(&path, prefix)?;
+            found.insert(path.canonicalize()?);
+        }
+    }
+    require(
+        found.len() <= 1,
+        "SayIntentions.AI wurde mehrfach in diesem Windows-Profil gefunden.",
+    )?;
+    Ok(found.into_iter().next())
+}
+
+/// Locate the downloaded SayIntentions.AI desktop client executable inside the install folder.
+pub fn client_executable(directory: &Path, prefix: &Path) -> Result<Option<PathBuf>> {
+    contained(directory, prefix)?;
+    for rel in CLIENT_EXES {
+        let candidate = directory.join(rel);
+        if executable_file(&candidate)? {
+            contained(&candidate, prefix)?;
+            return Ok(Some(candidate.canonicalize()?));
+        }
+    }
+    Ok(None)
+}
+
+/// Check whether Microsoft Edge WebView2 Runtime is registered or present in the prefix.
+pub fn webview2_installed(prefix: &Path) -> bool {
+    let reg_present = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+        .map(|raw| {
+            let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+            let mut inside = false;
+            for line in text.lines() {
+                if line.starts_with('[') {
+                    inside = line.contains(WEBVIEW2_GUID);
+                } else if inside && let Some(val) = line.strip_prefix("\"pv\"=\"") {
+                    let version = val.trim_end_matches('"').trim();
+                    if !version.is_empty() && version != "0.0.0.0" {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .unwrap_or(false);
+    if reg_present {
+        return true;
+    }
+    let app_dir = prefix.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application");
+    fs::read_dir(app_dir).ok().is_some_and(|entries| {
+        entries
+            .take(64)
+            .flatten()
+            .any(|entry| entry.path().join("msedgewebview2.exe").is_file())
+    })
+}
+
+/// Check whether Visual C++ 2015-2022 x64 runtime is installed in the prefix.
+pub fn vc_runtime_installed(prefix: &Path) -> bool {
+    let reg_present = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+        .map(|raw| {
+            let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+            let mut inside = false;
+            for line in text.lines() {
+                if line.starts_with('[') {
+                    inside = line.contains(r"visual studio\\14.0\\vc\\runtimes\\x64")
+                        || line.contains(r"visualstudio\\14.0\\vc\\runtimes\\x64");
+                } else if inside && line.trim() == "\"installed\"=dword:00000001" {
+                    return true;
+                }
+            }
+            false
+        })
+        .unwrap_or(false);
+    if reg_present {
+        return true;
+    }
+    framework::windows_file_path(
+        prefix,
+        &["drive_c", "windows", "system32", "vcruntime140_1.dll"],
+    )
+    .and_then(|path| framework::is_native_pe_dll(&path, framework::PE_MACHINE_AMD64))
+    .unwrap_or(false)
+}
+
+/// List SayIntentions.AI packages currently linked in the simulator's Community folder.
+pub(crate) fn community_packages(profile: &Profile) -> Vec<String> {
+    let Ok((locations, _)) = profile.locations() else {
+        return Vec::new();
+    };
+    let mut found = BTreeSet::new();
+    for (folder, _) in locations {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.take(512).flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with("sayintentions") || lower.starts_with("si-simobjects") {
+                found.insert(name.into_owned());
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+pub fn marker(root: &Path) -> Result<Option<Value>> {
+    let path = root.join(MARKER);
+    if !files::exists(&path) {
+        return Ok(None);
+    }
+    let data = runtime::value(&path)?;
+    require(
+        data["format"].as_u64() == Some(1)
+            && data["id"].as_str().is_some_and(|v| {
+                v.len() == 32
+                    && v.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+            && ["preparing", "committing", "ready"].contains(&data["state"].as_str().unwrap_or("")),
+        INCOMPLETE,
+    )?;
+    Ok(Some(data))
+}
+
+pub fn complete(root: &Path) -> bool {
+    marker(root).is_ok_and(|v| v.is_none_or(|v| v["state"] == "ready"))
+}
+
+fn slot_parent(profile: &Profile) -> PathBuf {
+    if profile.item.is_some() {
+        profile
+            .prefix
+            .parent()
+            .unwrap_or(&profile.root)
+            .to_path_buf()
+    } else {
+        profile.root.join("local")
+    }
+}
+
+fn slot(profile: &Profile, kind: &str, id: &str) -> Result<PathBuf> {
+    require(
+        id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()),
+        INCOMPLETE,
+    )?;
+    let name = if profile.item.is_some() {
+        match kind {
+            "stage" => format!(".flightdeck-sayintentions-{id}"),
+            "before" => format!("pfx.before-sayintentions-{id}"),
+            _ => format!("pfx.after-sayintentions-{id}"),
+        }
+    } else {
+        match kind {
+            "stage" => format!(".sayintentions-prefix-{id}"),
+            "before" => format!("msfs-prefix.before-sayintentions-{id}"),
+            _ => format!("msfs-prefix.after-sayintentions-{id}"),
+        }
+    };
+    Ok(slot_parent(profile).join(name))
+}
+
+fn webview2_arguments(existing: Option<&str>) -> String {
+    let mut parts: Vec<String> = existing
+        .unwrap_or("")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    for flag in WEBVIEW2_EXTRA_FLAGS {
+        if !parts.iter().any(|item| item == flag) {
+            parts.push((*flag).into());
+        }
+    }
+    parts.join(" ")
+}
+
+fn remove_run_entries(wine: &Wine<'_>, prefix: &Path) -> Result<()> {
+    let reg = prefix.join("user.reg");
+    if !files::exists(&reg) {
+        return Ok(());
+    }
+    let raw = files::read(&reg, 32 * 1024 * 1024)?;
+    let text = String::from_utf8_lossy(&raw);
+    let mut inside = false;
+    let mut names = Vec::new();
+    for line in text.lines() {
+        if line.starts_with('[') {
+            inside = line
+                .to_ascii_lowercase()
+                .starts_with(r"[software\\microsoft\\windows\\currentversion\\run]");
+        } else if inside && let Some((key, value)) = line.split_once('=') {
+            let lower = format!("{key}={value}").to_ascii_lowercase();
+            if lower.contains("sayintentions")
+                && let Ok(name) = serde_json::from_str::<String>(key.trim())
+            {
+                names.push(name);
+            }
+        }
+    }
+    for name in names {
+        let _ = wine.run(
+            &[
+                "reg",
+                "delete",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                &name,
+                "/f",
+            ],
+            None,
+            &[0, 1],
+            Duration::from_secs(60),
+        );
+    }
+    Ok(())
+}
+
+fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>) -> Result<()> {
+    profile.validate(false)?;
+    let root = &profile.root;
+    require(complete(root), INCOMPLETE)?;
+    let prefix = profile.prefix.clone();
+    wine_processes::idle(&prefix)?;
+    let runner = profile.runner()?;
+    manager(&prefix)?;
+    let cache = ctx.launcher.state_dir.join("sayintentions-downloads");
+    let installer = if let Some(path) = custom_installer {
+        ctx.progress("Die gewählte SayIntentions-Installer-Datei wird geprüft …");
+        validate_installer(path)?
+    } else {
+        ctx.progress("Der offizielle SayIntentions-Update-Hub wird heruntergeladen und geprüft …");
+        bootstrap::download(
+            UPDATE_HUB_URL,
+            UPDATE_HUB_SHA256,
+            &cache.join("SayIntentionsAI_UpdateHub.exe"),
+            &ctx.cancel,
+            |_| {},
+        )?
+    };
+    let need_vcredist = !vc_runtime_installed(&prefix);
+    let vcredist = if need_vcredist {
+        ctx.progress("Visual C++ Laufzeit (x64) wird heruntergeladen und geprüft …");
+        Some(bootstrap::download(
+            VCREDIST_X64_URL,
+            VCREDIST_X64_SHA256,
+            &cache.join("VC_redist.x64.exe"),
+            &ctx.cancel,
+            |_| {},
+        )?)
+    } else {
+        None
+    };
+    let need_webview2 = !webview2_installed(&prefix);
+    let webview2 = if need_webview2 {
+        ctx.progress("Microsoft Edge WebView2 Runtime wird heruntergeladen und geprüft …");
+        Some(bootstrap::download(
+            WEBVIEW2_X64_URL,
+            WEBVIEW2_X64_SHA256,
+            &cache.join("MicrosoftEdgeWebView2RuntimeInstallerX64.exe"),
+            &ctx.cancel,
+            |_| {},
+        )?)
+    } else {
+        None
+    };
+    require(
+        tx::free_bytes(&prefix)?
+            > tx::prefix_size(&prefix, &ctx.cancel)?.saturating_add(2 * 1024 * 1024 * 1024),
+        "Für die SayIntentions-Vorbereitung fehlt Speicherplatz für eine Profilkopie.",
+    )?;
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let staged = slot(profile, "stage", &token)?;
+    let backup = slot(profile, "before", &token)?;
+    let mut state = json!({
+        "format": 1,
+        "id": token,
+        "state": "preparing",
+        "original_prefix_id": fenix::identity(&prefix)?,
+        "runner": runner,
+        "prior": marker(root)?,
+    });
+    files::atomic_json(&root.join(MARKER), &state)?;
+    ctx.progress("Das Windows-Profil wird für die SayIntentions-Einrichtung kopiert …");
+    process::copy_tree(&prefix, &staged, &ctx.cancel)?;
+    tx::relocate_prefix_links(&prefix, &staged, &ctx.cancel)?;
+    files::directory(&staged.join("dosdevices"), false)?;
+    let drive = staged.join("dosdevices/c:");
+    if files::exists(&drive) {
+        require(
+            drive.symlink_metadata()?.is_symlink(),
+            "Invalid staged C: drive.",
+        )?;
+        fs::remove_file(&drive)?;
+    }
+    symlink("../drive_c", drive)?;
+    let mut wine = StagedWine::for_profile(
+        &prefix,
+        &slot_parent(profile),
+        &staged,
+        &runner,
+        &root
+            .join("private")
+            .join(format!("sayintentions-setup-{token}.log")),
+        ctx,
+    )?;
+    wine.wine.without_fenix();
+    let result = (|| {
+        if profile.item.is_some() && !framework::status(&staged).ready {
+            wine.check()?;
+            let system =
+                crate::steam_fenix::Engine::new(PathBuf::new(), json!({}), Arc::clone(&ctx.cancel));
+            let shared =
+                fenix_patch::core::RealWine::new(&system, &staged, &runner, &wine.wine.log);
+            fenix_patch::steam::remove_shared_mono(&shared)
+                .map_err(crate::steam_fenix::map_error)?;
+        }
+        framework_repair::prepare_with_version(
+            &mut wine,
+            |name, url, hash| {
+                bootstrap::download(url, hash, &cache.join(name), &ctx.cancel, |_| {})
+            },
+            |s| ctx.progress(s),
+            if profile.item.is_some() {
+                "win7"
+            } else {
+                "winxp"
+            },
+        )?;
+        ctx.progress(
+            "WPF-Schriften und Grafikbibliotheken werden im kopierten Profil eingerichtet …",
+        );
+        fenix_setup::graphics_fonts(&wine)?;
+        if let Some(pkg) = &vcredist {
+            ctx.progress("Visual C++ Laufzeit (x64) wird im kopierten Profil installiert …");
+            wine.check()?;
+            wine.wine.run(
+                &[
+                    pkg.to_string_lossy().into_owned(),
+                    "/install".into(),
+                    "/quiet".into(),
+                    "/norestart".into(),
+                ],
+                None,
+                RUNTIME_INSTALLER_CODES,
+                Duration::from_secs(600),
+            )?;
+            require(
+                vc_runtime_installed(&staged),
+                "Die Visual-C++-Laufzeit konnte nicht im kopierten Profil eingerichtet werden.",
+            )?;
+        }
+        if let Some(pkg) = &webview2 {
+            ctx.progress("Microsoft Edge WebView2 wird im kopierten Profil installiert …");
+            wine.check()?;
+            wine.wine.run(
+                &[
+                    pkg.to_string_lossy().into_owned(),
+                    "/silent".into(),
+                    "/install".into(),
+                ],
+                None,
+                RUNTIME_INSTALLER_CODES,
+                Duration::from_secs(900),
+            )?;
+            require(
+                webview2_installed(&staged),
+                "Microsoft Edge WebView2 konnte nicht im kopierten Profil eingerichtet werden.",
+            )?;
+        }
+        ctx.progress("Der SayIntentions-Update-Hub wird im kopierten Profil installiert …");
+        wine.check()?;
+        wine.wine.run(
+            &[
+                installer.to_string_lossy().into_owned(),
+                "/VERYSILENT".into(),
+                "/SUPPRESSMSGBOXES".into(),
+                "/NORESTART".into(),
+                "/SP-".into(),
+            ],
+            None,
+            &[0],
+            Duration::from_secs(600),
+        )?;
+        let _ = remove_run_entries(&wine.wine, &staged);
+        wine.stop()?;
+        require(
+            manager(&staged)?.is_some(),
+            "SayIntentions.AI Update Hub wurde im kopierten Profil nicht gefunden.",
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = wine.stop();
+        let _ = fs::remove_dir_all(&staged);
+        if state["prior"].is_null() {
+            let _ = fs::remove_file(root.join(MARKER));
+        } else {
+            let _ = files::atomic_json(&root.join(MARKER), &state["prior"]);
+        }
+        return Err(error);
+    }
+    tx::interrupted(&ctx.cancel)?;
+    require(
+        fenix::identity(&prefix)? == state["original_prefix_id"] && profile.runner()? == runner,
+        "Die Runtime hat sich während der SayIntentions-Einrichtung geändert.",
+    )?;
+    profile.current(&ctx.launcher)?;
+    wine_processes::idle(&prefix)?;
+    wine_processes::idle(&staged)?;
+    ctx.begin_commit(
+        "publish_runtime",
+        "Das geprüfte SayIntentions-Profil wird aktiviert …",
+    )?;
+    state["state"] = json!("committing");
+    state["staged_prefix_id"] = fenix::identity(&staged)?;
+    files::atomic_json(&root.join(MARKER), &state)?;
+    tx::publish(&prefix, &backup)?;
+    tx::publish(&staged, &prefix)?;
+    profile.rebind_startups(state["original_prefix_id"].clone())?;
+    state["state"] = json!("ready");
+    files::atomic_json(&root.join(MARKER), &state)
+}
+
+fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
+    profile.validate(true)?;
+    let root = &profile.root;
+    let prefix = &profile.prefix;
+    let Some(state) = marker(root)? else {
+        return Err(Error::Invalid(
+            "Keine unterbrochene SayIntentions-Einrichtung vorhanden.",
+        ));
+    };
+    require(
+        state["state"] != "ready",
+        "Keine unterbrochene SayIntentions-Einrichtung vorhanden.",
+    )?;
+    let id = string(&state, "id")?;
+    let staged = slot(profile, "stage", id)?;
+    let backup = slot(profile, "before", id)?;
+    let after = slot(profile, "after", id)?;
+    if files::exists(prefix) {
+        wine_processes::idle(prefix)?;
+    }
+    if files::exists(&staged) {
+        let _ = wine_processes::stop_prefix(&staged, &profile.runner()?, PROCESSES);
+    }
+    ctx.progress("Das vorherige Windows-Profil wird wiederhergestellt …");
+    if files::exists(&backup) {
+        if files::exists(prefix) {
+            tx::publish(prefix, &after)?;
+        }
+        tx::publish(&backup, prefix)?;
+        if files::exists(&after) {
+            let _ = fs::remove_dir_all(&after);
+        }
+    }
+    if files::exists(&staged) {
+        fs::remove_dir_all(&staged)?;
+    }
+    if state["prior"].is_null() {
+        fs::remove_file(root.join(MARKER))?;
+    } else {
+        files::atomic_json(&root.join(MARKER), &state["prior"])?;
+    }
+    Ok(())
+}
+
+fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
+    profile.validate(false)?;
+    require(complete(&profile.root), INCOMPLETE)?;
+    let directory =
+        manager(&profile.prefix)?.ok_or(Error::Invalid("Bereite SayIntentions.AI zuerst vor."))?;
+    let (target, extra_args): (PathBuf, Vec<&str>) = if client_only {
+        let client = client_executable(&directory, &profile.prefix)?.ok_or(Error::Invalid(
+            "Öffne zuerst den SayIntentions-Update-Hub, melde dich an und lade den Client herunter.",
+        ))?;
+        (client, Vec::new())
+    } else {
+        (
+            directory.join(UPDATER_EXE),
+            vec!["/noadmin", "/nobackground"],
+        )
+    };
+    let mut wine = profile.wine(ctx, "sayintentions.log")?;
+    let log_dir = profile.root.join("private/sayintentions-logs");
+    files::private_dir(&log_dir)?;
+    let existing_wv2 = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
+    let mut env = BTreeMap::from([
+        (
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS".into(),
+            webview2_arguments(existing_wv2.as_deref()),
+        ),
+        (
+            "UPDATEHUB_LOG_FOLDER".into(),
+            format!("Z:{}", log_dir.to_string_lossy().replace('/', "\\")),
+        ),
+    ]);
+    if let Some(item) = &profile.item {
+        let crate::installations::Source::Steam { root, .. } = &item.source else {
+            return Err(Error::Invalid("Ungültige Steam-Installation."));
+        };
+        env.insert(
+            "STEAM_COMPAT_CLIENT_INSTALL_PATH".into(),
+            root.to_string_lossy().into_owned(),
+        );
+        env.insert(
+            "STEAM_COMPAT_DATA_PATH".into(),
+            profile
+                .prefix
+                .parent()
+                .ok_or(Error::Invalid("Ungültiges Steam-Profil."))?
+                .to_string_lossy()
+                .into_owned(),
+        );
+        env.insert(
+            "STEAM_COMPAT_INSTALL_PATH".into(),
+            item.game_path().to_string_lossy().into_owned(),
+        );
+        env.insert("SteamAppId".into(), item.appid().to_owned());
+        env.insert("SteamGameId".into(), item.appid().to_owned());
+    }
+    wine.set_environment(env);
+    ctx.progress(if client_only {
+        "SayIntentions.AI läuft. Schließe die App danach vollständig."
+    } else {
+        "Melde dich im SayIntentions-Update-Hub an und lade den Client herunter. Schließe die App danach vollständig."
+    });
+    let mut cmd = wine.command()?;
+    cmd.arg(&target).args(&extra_args).current_dir(&directory);
+    let mut child = process::spawn(&mut cmd, None)?;
+    let _ = profile.stop(&[]);
+    loop {
+        if ctx.cancel.load(Ordering::Acquire) {
+            let _ = profile.stop(PROCESSES);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Cancelled);
+        }
+        if let Some(status) = child.try_wait()? {
+            let _ = remove_run_entries(&wine, &profile.prefix);
+            require(
+                status.success(),
+                "SayIntentions.AI wurde unerwartet beendet. Details stehen im SayIntentions-Protokoll.",
+            )?;
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+pub fn pick(app: &Arc<Launcher>) -> Result<Value> {
+    {
+        let s = app.lock();
+        Launcher::open(&s)?;
+        require(
+            s.active.is_none(),
+            "Bitte die laufende Einrichtung zuerst abschließen oder abbrechen.",
+        )?;
+    }
+    let _guard = crate::setup::PICKER
+        .try_lock()
+        .map_err(|_| Error::Invalid("Ein Dateidialog ist bereits geöffnet."))?;
+    let (name, program) = crate::setup::picker().ok_or(Error::Invalid(
+        "Kein Dateidialog verfügbar. Bitte den Pfad direkt eingeben.",
+    ))?;
+    let mut command = Command::new(program);
+    if name == "zenity" {
+        command.args([
+            "--file-selection",
+            "--title=SayIntentions.AI Update Hub",
+            "--file-filter=Windows Installer | *.exe",
+        ]);
+    } else {
+        command.arg("--getopenfilename").arg(files::home());
+    }
+    Ok(
+        if let Some(path) = crate::dialog::select(&mut command, Duration::from_secs(120))? {
+            json!({"ok":true,"path":path,"cancelled":false})
+        } else {
+            json!({"ok":true,"cancelled":true})
+        },
+    )
+}
+
+pub fn snapshot(app: &Launcher) -> Value {
+    let selected = Profile::selected(app);
+    let context = Launcher::context(&app.lock());
+    let (busy, playing, closing, job) = selected
+        .as_ref()
+        .map(|p| addon_apps::job(app, "sayintentions", p))
+        .unwrap_or((false, false, false, Value::Null));
+    let mut value = json!({
+        "state": "unavailable",
+        "message": "",
+        "prepared": false,
+        "hub_installed": false,
+        "client_installed": false,
+        "dotnet_ready": false,
+        "vc_runtime_ready": false,
+        "webview2_ready": false,
+        "community_packages": [],
+        "can_recover": false,
+        "idle": false,
+        "verified_in_simulator": false,
+        "runtime_path": context,
+        "job": job,
+        "busy": busy || playing,
+        "running": false,
+        "can_change": false,
+        "can_stop": false,
+    });
+    if let Ok(profile) = &selected {
+        let root = &profile.root;
+        value["profile_token"] = json!(profile.revision);
+        value["source"] = json!(if profile.item.is_some() {
+            "steam"
+        } else {
+            "xbox"
+        });
+        value["installation_id"] = json!(profile.item.as_ref().map(|i| &i.id));
+        value["game"] = json!(profile.game.id());
+        let result = (|| -> Result<()> {
+            profile.validate(true)?;
+            let state = marker(root)?;
+            let prefix = profile.prefix.clone();
+            if state.is_some_and(|v| v["state"] != "ready") {
+                value["state"] = json!("interrupted");
+                value["can_recover"] = json!(true);
+                value["message"] = json!(INCOMPLETE);
+            } else {
+                let directory = manager(&prefix)?;
+                let hub_installed = directory.is_some();
+                let client_installed = directory
+                    .as_deref()
+                    .map(|dir| client_executable(dir, &prefix))
+                    .transpose()?
+                    .flatten()
+                    .is_some();
+                let dotnet_ready = framework::status(&prefix).ready;
+                let vc_ready = vc_runtime_installed(&prefix);
+                let wv2_ready = webview2_installed(&prefix);
+                let prepared = hub_installed && dotnet_ready && vc_ready && wv2_ready;
+                let packages = community_packages(profile);
+                value["state"] = json!("available");
+                value["hub_installed"] = json!(hub_installed);
+                value["client_installed"] = json!(client_installed);
+                value["dotnet_ready"] = json!(dotnet_ready);
+                value["vc_runtime_ready"] = json!(vc_ready);
+                value["webview2_ready"] = json!(wv2_ready);
+                value["prepared"] = json!(prepared);
+                value["community_packages"] = json!(packages);
+                value["message"] = json!(if !prepared {
+                    "Flightdeck richtet .NET 4.8, Visual C++, WebView2 und den SayIntentions-Update-Hub in einer isolierten Profilkopie ein. Dein aktives MSFS-Profil bleibt bei Fehlern unverändert."
+                } else if !client_installed {
+                    "Öffne den SayIntentions-Update-Hub, melde dich im Browser an und lade den Client herunter. Mikrofon- und Simulatorbetrieb unter Linux sind experimentell."
+                } else {
+                    "Anmeldung und Abo bleiben bei SayIntentions.AI. Sprach- und Simulatorbetrieb unter Linux sind experimentell."
+                });
+            }
+            let idle = wine_processes::idle(&prefix).is_ok();
+            let processes = if prefix.exists() {
+                Some(wine_processes::Processes::new(&prefix)?)
+            } else {
+                None
+            };
+            let running = processes.as_ref().is_some_and(|p| p.any(Some(PROCESSES)));
+            let interactive = job["state"] == "running"
+                && matches!(job["operation"].as_str(), Some("open" | "open-client"))
+                && job["stopping"] != true;
+            value["idle"] = json!(idle);
+            value["running"] = json!(running);
+            value["can_change"] = json!(idle && !busy && !playing && !closing);
+            value["can_stop"] = json!(interactive || (running && !busy && !playing && !closing));
+            Ok(())
+        })();
+        if let Err(error) = result {
+            value["state"] = json!("unavailable");
+            value["message"] = json!(error.to_string());
+        }
+    }
+    value
+}
+
+pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value> {
+    let profile = Profile::selected(app)?;
+    if let Some(requested) = data["runtime_path"].as_str() {
+        require(
+            requested == profile.context,
+            "Die ausgewählte Installation hat sich geändert. Bitte den Status neu laden.",
+        )?;
+    }
+    if let Some(token) = data["profile_token"].as_str() {
+        require(
+            token == profile.revision,
+            "Die Installation oder Proton-Auswahl hat sich geändert. Add-on-Status neu laden.",
+        )?;
+    }
+    if operation == "stop" {
+        let _ = app.cancel("sayintentions", "");
+        profile.stop(PROCESSES)?;
+        return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
+    }
+    let custom_installer = data["installer_path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let op = operation.to_string();
+    let job_op = op.clone();
+    let needs_runtime = profile.item.is_none();
+    match op.as_str() {
+        "prepare" | "recover" | "open" | "open-client" => {}
+        _ => {
+            return Err(Error::Invalid("Unbekannter SayIntentions-Vorgang."));
+        }
+    }
+    app.start_job("sayintentions", &job_op, needs_runtime, move |ctx| {
+        let _locks = profile.lease()?;
+        match op.as_str() {
+            "prepare" => prepare_for(ctx, &profile, custom_installer.as_deref())?,
+            "recover" => recover_for(ctx, &profile)?,
+            "open" => open_for(ctx, &profile, false)?,
+            "open-client" => open_for(ctx, &profile, true)?,
+            _ => unreachable!(),
+        }
+        Ok(json!({"state":"complete","message":"SayIntentions-Vorgang abgeschlossen."}))
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn pe_bytes(machine: u16) -> Vec<u8> {
+        let mut bytes = vec![0u8; 512];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&128u32.to_le_bytes());
+        bytes[128..132].copy_from_slice(b"PE\0\0");
+        bytes[132..134].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn detects_webview2_and_vc_runtime_from_registry_and_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path();
+        fs::create_dir_all(prefix.join("drive_c/windows/system32")).unwrap();
+        assert!(!webview2_installed(prefix));
+        assert!(!vc_runtime_installed(prefix));
+
+        fs::write(
+            prefix.join("system.reg"),
+            "[SOFTWARE\\\\WOW6432Node\\\\Microsoft\\\\EdgeUpdate\\\\Clients\\\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}]\n\"pv\"=\"132.0.2957.127\"\n\n[SOFTWARE\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\X64]\n\"Installed\"=dword:00000001\n",
+        )
+        .unwrap();
+        assert!(webview2_installed(prefix));
+        assert!(vc_runtime_installed(prefix));
+
+        fs::remove_file(prefix.join("system.reg")).unwrap();
+        let wv_dir =
+            prefix.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/132.0.0.0");
+        fs::create_dir_all(&wv_dir).unwrap();
+        fs::write(wv_dir.join("msedgewebview2.exe"), b"stub").unwrap();
+        fs::write(
+            prefix.join("drive_c/windows/system32/vcruntime140_1.dll"),
+            pe_bytes(framework::PE_MACHINE_AMD64),
+        )
+        .unwrap();
+        assert!(webview2_installed(prefix));
+        assert!(vc_runtime_installed(prefix));
+    }
+
+    #[test]
+    fn detects_manager_client_and_rejects_escaped_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("pfx");
+        let outside = temp.path().join("outside");
+        let prog = prefix.join(PROGRAM);
+        fs::create_dir_all(&prog).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            prog.join(UPDATER_EXE),
+            pe_bytes(framework::PE_MACHINE_AMD64),
+        )
+        .unwrap();
+        assert_eq!(
+            manager(&prefix).unwrap(),
+            Some(prog.canonicalize().unwrap())
+        );
+        assert_eq!(client_executable(&prog, &prefix).unwrap(), None);
+
+        fs::write(
+            prog.join("SayIntentionsAI.exe"),
+            pe_bytes(framework::PE_MACHINE_AMD64),
+        )
+        .unwrap();
+        assert_eq!(
+            client_executable(&prog, &prefix).unwrap(),
+            Some(prog.join("SayIntentionsAI.exe").canonicalize().unwrap())
+        );
+
+        let escaped = prefix.join("drive_c/Program Files (x86)/SayIntentions.AI");
+        fs::create_dir_all(escaped.parent().unwrap()).unwrap();
+        fs::write(
+            outside.join(UPDATER_EXE),
+            pe_bytes(framework::PE_MACHINE_AMD64),
+        )
+        .unwrap();
+        symlink(&outside, &escaped).unwrap();
+        assert!(manager(&prefix).is_err());
+    }
+
+    #[test]
+    fn validates_custom_installer_and_webview2_flags() {
+        let temp = tempfile::tempdir().unwrap();
+        let valid = temp.path().join("SayIntentionsAI_UpdateHub.exe");
+        fs::write(&valid, pe_bytes(framework::PE_MACHINE_AMD64)).unwrap();
+        assert_eq!(
+            validate_installer(&valid).unwrap(),
+            valid.canonicalize().unwrap()
+        );
+
+        let invalid = temp.path().join("not-a-pe.exe");
+        fs::write(&invalid, vec![b'A'; 512]).unwrap();
+        assert!(validate_installer(&invalid).is_err());
+
+        let flags = webview2_arguments(Some("--custom-flag --no-sandbox"));
+        assert!(flags.contains("--custom-flag"));
+        assert_eq!(flags.matches("--no-sandbox").count(), 1);
+        assert!(flags.contains("--disable-gpu"));
+        assert!(flags.contains("--disable-gpu-compositing"));
+        assert!(flags.contains("--disable-features=HideCursorWhileTyping"));
+    }
+}
