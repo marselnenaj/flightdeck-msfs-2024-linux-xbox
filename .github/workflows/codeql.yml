@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - language: rust
-            build-mode: manual
+            build-mode: none
           - language: actions
             build-mode: none
     steps:
@@ -42,15 +42,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-      - name: Build Rust workspace for CodeQL
-        if: matrix.language == 'rust'
-        env:
-          RUSTUP_TOOLCHAIN: 1.98.0
-        run: |
-          rustup toolchain install 1.98.0 --profile minimal
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends woff2 libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev pkg-config
-          cargo +1.98.0 build --locked --workspace
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
