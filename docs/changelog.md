@@ -2,6 +2,15 @@
 
 ## 0.3.17 — 17 December 2026
 
+- Add prefix-safe experimental **SayIntentions.AI** support under **Mods** for
+  both Xbox and Steam MSFS installations. Flightdeck prepares Microsoft .NET
+  Framework 4.8 (with verified native `mscoree.dll`), WPF fonts and `libvkd3d`,
+  Visual C++ x64 Runtime, Microsoft Edge WebView2 Runtime, and the official
+  SayIntentions.AI Update Hub inside an isolated `StagedWine` profile copy with
+  atomic swap and rollback so the active Proton/Wine prefix cannot be broken.
+  Includes `/noadmin /nobackground` launch flags, WebView2 compatibility flags,
+  optional custom installer selection, and `sayintentions-webview2` process
+  cleanup.
 - Enable Wine/Proton fast synchronization (`WINEFSYNC=1`, `WINEESYNC=1`, and
   kernel NTSYNC when available) by default for MSFS launches, Fenix helpers,
   Steam companions, and custom/portable Proton runners instead of forcing

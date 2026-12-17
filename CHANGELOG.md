@@ -5,7 +5,9 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
-- **0.3.17** (17 December 2026) — Fast sync (NTSYNC/fsync/esync) enabled by
+- **0.3.17** (17 December 2026) — Prefix-safe experimental SayIntentions.AI
+  support (staged `.NET 4.8`, Visual C++, WebView2, and Update Hub with atomic
+  rollback) for Xbox and Steam; fast sync (NTSYNC/fsync/esync) enabled by
   default across MSFS, Fenix helpers, and custom Proton runners; managed 16 GiB
   persistent shader cache for Mesa, NVIDIA, DXVK, and VKD3D-Proton; quieter
   normal-launch `WINEDEBUG` logging; automatic Nexus Launcher runtime discovery;

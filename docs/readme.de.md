@@ -30,14 +30,17 @@ Launcher, Installer und Updater benötigen kein Python.
 
 ## Neu
 
-- **0.3.17:** Aktiviert standardmäßig schnelle Wine-/Proton-Synchronisierung
-  (NTSYNC, fsync, esync) für MSFS, Fenix-Helfer und eigene Proton-Runner
-  (Kompatibilitäts-Fallback per `FLIGHTDECK_SYNC_MODE=server`), richtet einen
-  verwalteten 16-GiB-Shader-Cache für Mesa, NVIDIA, DXVK und VKD3D-Proton ein,
-  reduziert den `WINEDEBUG`-Logging-Overhead im Normalbetrieb (vollständige
-  Kanäle per `FLIGHTDECK_DIAGNOSTIC_LOG=1`), erkennt installierte
-  Nexus-Launcher-Runtimes automatisch und zeigt im Einrichtungsbereich klare
-  Hinweise zu NVIDIA-Kompatibilitätsmodus und DLSS/Frame Generation an.
+- **0.3.17:** Fügt prefix-sichere, experimentelle **SayIntentions.AI**-Unterstützung
+  für Xbox und Steam hinzu (`.NET 4.8`, WPF-Schriften, Visual C++, WebView2 und
+  Update Hub in einer isolierten Profilkopie mit atomarem Rollback), aktiviert
+  standardmäßig schnelle Wine-/Proton-Synchronisierung (NTSYNC, fsync, esync)
+  für MSFS, Fenix-Helfer und eigene Proton-Runner (Fallback per
+  `FLIGHTDECK_SYNC_MODE=server`), richtet einen verwalteten 16-GiB-Shader-Cache
+  für Mesa, NVIDIA, DXVK und VKD3D-Proton ein, reduziert `WINEDEBUG`-Overhead im
+  Normalbetrieb (vollständige Kanäle per `FLIGHTDECK_DIAGNOSTIC_LOG=1`), erkennt
+  installierte Nexus-Launcher-Runtimes automatisch und zeigt im
+  Einrichtungsbereich klare Hinweise zu NVIDIA-Kompatibilitätsmodus und
+  DLSS/Frame Generation an.
   [Details](changelog.md#0317--17-december-2026)
 - **0.3.16:** Flightdeck repariert defekte MSFS-Spielpaket-, Runner- und
   XDG-Verknüpfungen beim Start und Verbinden automatisch, wenn ein geprüftes

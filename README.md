@@ -29,9 +29,11 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
-- **0.3.17:** Enables Wine/Proton fast synchronization (NTSYNC, fsync, esync)
-  by default across Flightdeck, Fenix helpers, and custom Proton runners (with
-  `FLIGHTDECK_SYNC_MODE=server` as an opt-in fallback), adds a managed 16 GiB
+- **0.3.17:** Adds prefix-safe experimental **SayIntentions.AI** support for
+  Xbox and Steam (staged `.NET 4.8`, WPF fonts, Visual C++, WebView2, and Update
+  Hub with atomic rollback), enables Wine/Proton fast synchronization (NTSYNC,
+  fsync, esync) by default across MSFS, Fenix helpers, and custom Proton runners
+  (with `FLIGHTDECK_SYNC_MODE=server` as fallback), adds a managed 16 GiB
   persistent shader cache for Mesa, NVIDIA, DXVK, and VKD3D-Proton, reduces
   normal-launch `WINEDEBUG` overhead (full channels via
   `FLIGHTDECK_DIAGNOSTIC_LOG=1`), auto-discovers installed Nexus Launcher
