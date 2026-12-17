@@ -30,9 +30,32 @@ pub struct Service {
     pub pending: Arc<AtomicBool>,
     pub shutdown: Arc<tokio::sync::Notify>,
 }
+const CONTENT_SECURITY_POLICY: &str = concat!(
+    "default-src 'self'; ",
+    "script-src 'self'; ",
+    "style-src 'self'; ",
+    "img-src 'self' data:; ",
+    "connect-src 'self'; ",
+    "font-src 'self'; ",
+    "object-src 'none'; ",
+    "base-uri 'none'; ",
+    "frame-ancestors 'none'; ",
+    "form-action 'self'"
+);
+
 fn reply(status: StatusCode, body: impl Into<Bytes>, kind: &str) -> Response<Body> {
     let body = body.into();
-    Response::builder().status(status).header(header::CONTENT_TYPE,kind).header(header::CONTENT_LENGTH,body.len()).header(header::CACHE_CONTROL,"no-store").header("X-Content-Type-Options","nosniff").header("Referrer-Policy","no-referrer").header("Cross-Origin-Resource-Policy","same-origin").header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'").body(Body::from(body)).expect("constant response headers")
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, kind)
+        .header(header::CONTENT_LENGTH, body.len())
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Referrer-Policy", "no-referrer")
+        .header("Cross-Origin-Resource-Policy", "same-origin")
+        .header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        .body(Body::from(body))
+        .expect("constant response headers")
 }
 fn json_reply(
     status: StatusCode,
@@ -279,7 +302,18 @@ async fn handle(State(service): State<Service>, request: Request<Body>) -> Respo
         Ok(Some(Ok(mut value))) => {
             if path == "/api/status" {
                 value["csrf_token"] = json!(service.token);
-                value["service"] = json!({"release":resources::release_identity(),"desktop":service.desktop,"update_pending":service.pending.load(Ordering::Relaxed),"message":if service.pending.load(Ordering::Relaxed){"Ein Launcher-Update ist bereit. Bitte Spiel oder Einrichtung abschließen und Flightdeck erneut öffnen. Die aktuelle Sitzung läuft weiter."}else{""}});
+                let update_pending = service.pending.load(Ordering::Relaxed);
+                let message = if update_pending {
+                    "Ein Launcher-Update ist bereit. Bitte Spiel oder Einrichtung abschließen und Flightdeck erneut öffnen. Die aktuelle Sitzung läuft weiter."
+                } else {
+                    ""
+                };
+                value["service"] = json!({
+                    "release": resources::release_identity(),
+                    "desktop": service.desktop,
+                    "update_pending": update_pending,
+                    "message": message,
+                });
             }
             json_reply(
                 StatusCode::OK,

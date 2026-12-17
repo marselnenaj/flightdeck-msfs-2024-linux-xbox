@@ -6,3 +6,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     autoconf automake python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+HEALTHCHECK --interval=60s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["/bin/sh", "-c", "test -x /usr/bin/gcc"]
+USER ubuntu

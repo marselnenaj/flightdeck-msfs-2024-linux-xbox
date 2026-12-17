@@ -5,7 +5,7 @@ state and no client connection. Buttons cannot modify any game, account, or
 installation. All production screens are available.
 
 ```sh
-cargo run --locked --manifest-path examples/native-ui/Cargo.toml
+cargo run --locked -p flightdeck-native-ui-preview
 ```
 
 Rust 1.98 and `woff2_decompress` are required. See `BUILDING.md` for Linux packages.

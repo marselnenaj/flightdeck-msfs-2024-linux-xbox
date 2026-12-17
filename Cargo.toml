@@ -55,12 +55,11 @@ codegen-units = 1
 strip = "debuginfo"
 
 [workspace]
-members = ["native/ui", "tools"]
-exclude = ["examples/native-ui"]
+members = ["native/ui", "tools", "examples/native-ui"]
 resolver = "3"
 
 [lints.rust]
 unsafe_code = "deny"
 
 [lints.clippy]
-unwrap_used = "warn"
+unwrap_used = "deny"

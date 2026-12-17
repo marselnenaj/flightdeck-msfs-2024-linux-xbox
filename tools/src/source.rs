@@ -16,15 +16,20 @@ use std::{
 const DIRECTORIES: [&str; 9] = [
     "compat", "scripts", "docs", "tests", "examples", "native", "tools", "ui", ".github",
 ];
-pub const TOP_LEVEL: [&str; 8] = [
+pub const TOP_LEVEL: [&str; 13] = [
     "README.md",
     "BUILDING.md",
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
     "LICENSE",
     ".gitignore",
     "install.sh",
     "Install Flightdeck.desktop",
     "Cargo.toml",
     "Cargo.lock",
+    "rustfmt.toml",
 ];
 pub const RETIRED: [&str; 13] = [
     "tests/reference-web",
@@ -76,11 +81,11 @@ const ASSETS: [(&str, &str); 4] = [
     ),
     (
         "ui/flight-panorama.png",
-        "f64fc375e0aaa806c4de91cd91ec8f18994a06ff64aa80d8b6d95f7c463c9304",
+        "618b66ef7e71fd4b0cedd0c6e9f912aa2a0ee292167f8d28b27b09940aaab7c1",
     ),
     (
         "ui/flight-panorama-2020.png",
-        "cd81013284d468fe6d306438e66d9a0d7ee35d6bda02ec2b44dea010f8cf8344",
+        "521b44c36d8d13437ab98f964c0537dd5d1d7dc7f93411839103f69c4f892f53",
     ),
     (
         "ui/manrope-variable.woff2",

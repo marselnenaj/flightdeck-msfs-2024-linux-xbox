@@ -8,3 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/rust/bin:/usr/local/bin:/usr/bin:/bin CARGO_HOME=/cargo CARGO_TARGET_DIR=/build/target
 WORKDIR /src
+HEALTHCHECK --interval=60s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["/bin/sh", "-c", "test -x /usr/bin/gcc"]
+USER ubuntu
