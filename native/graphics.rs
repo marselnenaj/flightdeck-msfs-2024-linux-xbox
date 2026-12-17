@@ -41,16 +41,41 @@ pub fn nvidia_present() -> bool {
             })
         })
 }
+pub fn mode_summary(mode: &str) -> (&'static str, &'static str) {
+    match mode {
+        "compatibility" => (
+            "Kompatibilität (ohne NVIDIA-Zusatzfunktionen)",
+            "Nutzt den NVIDIA-Kompatibilitätsmodus für DirectX 11 und 12. Gespeicherte DLSS-, Reflex- und NVIDIA-Frame-Generation-Einstellungen in MSFS 2024 werden beim Start gesichert und deaktiviert. Für höhere FPS mit DLSS und Frame Generation auf „NVIDIA-Funktionen (experimentell)“ wechseln.",
+        ),
+        "features" => (
+            "NVIDIA-Funktionen (experimentell)",
+            "Nutzt NVIDIA-Funktionen mit den Komponenten des Runners und des installierten Treibers. Gesicherte Spielwerte werden wiederhergestellt, sofern du sie nicht geändert hast. DLSS benötigt passende Treiberkomponenten.",
+        ),
+        _ => (
+            "Automatisch (Kompatibilität bevorzugen)",
+            "Nutzt den NVIDIA-Kompatibilitätsmodus für DirectX 11 und 12. Gespeicherte DLSS-, Reflex- und NVIDIA-Frame-Generation-Einstellungen in MSFS 2024 werden beim Start gesichert und deaktiviert. Für höhere FPS mit DLSS und Frame Generation auf „NVIDIA-Funktionen (experimentell)“ wechseln.",
+        ),
+    }
+}
 pub fn snapshot(root: Option<&Path>) -> Value {
     let present = nvidia_present();
-    let mut value = json!({"nvidia_present":present,"available":present&&root.is_some_and(|r|r.join("runner/files/bin/wine").is_file()),"nvidia_mode":"auto","error":""});
+    let mut mode = String::from("auto");
+    let mut error = String::new();
     if let Some(root) = root {
         match settings(root) {
-            Ok(mode) => value["nvidia_mode"] = json!(mode),
-            Err(e) => value["error"] = json!(e.to_string()),
+            Ok(value) => mode = value,
+            Err(e) => error = e.to_string(),
         }
     }
-    value
+    let (label, description) = mode_summary(&mode);
+    json!({
+        "nvidia_present": present,
+        "available": present && root.is_some_and(|r| r.join("runner/files/bin/wine").is_file()),
+        "nvidia_mode": mode,
+        "label": label,
+        "description": description,
+        "error": error,
+    })
 }
 pub fn child(
     mode: &str,

@@ -57,6 +57,43 @@ fn ambiguous_adapters_and_explicit_gpu_choices_are_preserved() {
 }
 
 #[test]
+fn graphics_snapshot_populates_localized_mode_label_and_description() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    files::private_dir(&root.join("private")).unwrap();
+
+    let mut auto = graphics::snapshot(Some(root));
+    assert_eq!(auto["nvidia_mode"], "auto");
+    assert_eq!(auto["label"], "Automatisch (Kompatibilität bevorzugen)");
+    assert!(auto["description"].as_str().unwrap().contains("DLSS"));
+    flightdeck::i18n::localize(&mut auto, "en");
+    assert_eq!(auto["label"], "Automatic (prefer compatibility)");
+    assert!(
+        auto["description"]
+            .as_str()
+            .unwrap()
+            .contains("NVIDIA features (experimental)")
+    );
+
+    files::atomic_json(
+        &root.join("private/graphics-settings.json"),
+        &json!({"schema": 1, "nvidia_mode": "features"}),
+    )
+    .unwrap();
+    let mut features = graphics::snapshot(Some(root));
+    assert_eq!(features["nvidia_mode"], "features");
+    assert_eq!(features["label"], "NVIDIA-Funktionen (experimentell)");
+    flightdeck::i18n::localize(&mut features, "en");
+    assert_eq!(features["label"], "NVIDIA features (experimental)");
+    assert!(
+        features["description"]
+            .as_str()
+            .unwrap()
+            .contains("Enables NVIDIA features")
+    );
+}
+
+#[test]
 fn renderer_round_trip_preserves_custom_files_and_rejects_corrupt_bundles() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("runtime");

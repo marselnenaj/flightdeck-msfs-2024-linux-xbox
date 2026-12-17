@@ -306,7 +306,7 @@ impl App {
             if yes(&status["graphics"], "available") {
                 page = page.push(self.disclosure(Disclosure::Graphics,"NVIDIA-Grafik",s(&status["graphics"],"label"),column![
                     self.options("NVIDIA-Modus","graphics",&[("auto","Automatisch (Kompatibilität bevorzugen)"),("compatibility","Kompatibilität (ohne NVIDIA-Zusatzfunktionen)"),("features","NVIDIA-Funktionen (experimentell)")]),
-                    self.action("Modus speichern",Graphics),self.paragraph(s(&status["graphics"],"description")),self.paragraph(s(&status["graphics"],"error")),
+                    self.action("Modus speichern",Graphics),self.paragraph(self.t(s(&status["graphics"],"description")).to_string()),self.paragraph(s(&status["graphics"],"error")),
                     self.paragraph(self.t("Gilt für den ausgewählten Simulator ab dem nächsten Spielstart. Jederzeit umstellbar.").to_string())].spacing(14)));
             }
             if yes(&status["vr"], "available") {

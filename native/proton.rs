@@ -316,7 +316,7 @@ pub fn diagnostic(root: Option<&Path>) -> Value {
             .map(str::to_string)
             .unwrap_or_else(|| version(&root.join("runner")));
         let version = if regex::Regex::new(
-            r"^(?:experimental|GE-Proton|cachyos|xodus|Proton|proton|\d)[A-Za-z0-9_. +()-]{0,127}$",
+            r"^(?:experimental|GE-Proton|cachyos|xodus|nexus|Proton|proton|\d)[A-Za-z0-9_. +()-]{0,127}$",
         )
         .is_ok_and(|r| r.is_match(&version))
         {
@@ -377,6 +377,35 @@ pub fn inspect(raw: &str) -> Result<Value> {
     }
     Ok(json!({"path":root,"files":folder,"version":version(&root),"hashes":hashes}))
 }
+fn is_runner_dir(root: &Path) -> bool {
+    let folder = if root.join("files").is_dir() {
+        root.join("files")
+    } else {
+        root.join("dist")
+    };
+    [
+        "bin/wine",
+        "bin/wineserver",
+        "lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll",
+    ]
+    .iter()
+    .all(|p| folder.join(p).is_file())
+}
+
+fn record_runner(choices: &mut BTreeMap<PathBuf, Value>, root: PathBuf, label: String) {
+    if is_runner_dir(&root) {
+        choices.insert(
+            root.clone(),
+            json!({
+                "path": root,
+                "label": label,
+                "version": version(&root),
+                "fenix": bundle::runner_variant(&root, false).is_ok()
+            }),
+        );
+    }
+}
+
 pub fn discover(home: &Path) -> Vec<Value> {
     let mut roots: BTreeSet<_> = [
         ".local/share/Steam",
@@ -409,6 +438,7 @@ pub fn discover(home: &Path) -> Vec<Value> {
         .flat_map(|r| [r.join("steamapps/common"), r.join("compatibilitytools.d")])
         .collect();
     directories.insert("/usr/share/steam/compatibilitytools.d".into());
+    directories.insert("/usr/local/share/steam/compatibilitytools.d".into());
     let mut choices = BTreeMap::new();
     for dir in directories {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -418,20 +448,48 @@ pub fn discover(home: &Path) -> Vec<Value> {
             let Ok(root) = entry.path().canonicalize() else {
                 continue;
             };
-            let folder = if root.join("files").is_dir() {
-                root.join("files")
-            } else {
-                root.join("dist")
+            record_runner(
+                &mut choices,
+                root,
+                entry.file_name().to_string_lossy().into_owned(),
+            );
+        }
+    }
+    // Also discover Nexus Launcher managed runtimes (flat or <family>/<release>).
+    for dir in [
+        ".local/share/nexus-launcher/runtimes",
+        ".local/share/xodus-nexus/runtimes",
+        ".var/app/com.nexuslauncher.NexusLauncher/.local/share/nexus-launcher/runtimes",
+    ]
+    .map(|v| home.join(v))
+    {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.take(64).flatten() {
+            let Ok(root) = entry.path().canonicalize() else {
+                continue;
             };
-            if [
-                "bin/wine",
-                "bin/wineserver",
-                "lib/wine/vkd3d-proton/x86_64-windows/d3d12.dll",
-            ]
-            .iter()
-            .all(|p| folder.join(p).is_file())
-            {
-                choices.insert(root.clone(),json!({"path":root,"label":entry.file_name().to_string_lossy(),"version":version(&root),"fenix":bundle::runner_variant(&root,false).is_ok()}));
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_runner_dir(&root) {
+                record_runner(&mut choices, root, name);
+                continue;
+            }
+            if !root.is_dir() {
+                continue;
+            }
+            let Ok(nested) = fs::read_dir(&root) else {
+                continue;
+            };
+            for child in nested.take(64).flatten() {
+                let Ok(child_root) = child.path().canonicalize() else {
+                    continue;
+                };
+                if is_runner_dir(&child_root) {
+                    let child_name = child.file_name();
+                    let child_name = child_name.to_string_lossy();
+                    record_runner(&mut choices, child_root, format!("{name}/{child_name}"));
+                }
             }
         }
     }

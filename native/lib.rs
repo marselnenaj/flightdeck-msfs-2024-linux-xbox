@@ -91,6 +91,7 @@ pub mod save_state;
 pub mod server;
 pub mod setup;
 pub mod setup_diagnostics;
+pub mod shader_cache;
 pub mod startup_updates;
 pub mod steam;
 mod steam_companions;

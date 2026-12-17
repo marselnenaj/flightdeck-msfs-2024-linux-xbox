@@ -39,10 +39,95 @@ const HOST_DOTNET_OVERRIDES: &[&str] = &[
     "DOTNET_MULTILEVEL_LOOKUP",
     "DOTNET_RUNTIME_ID",
 ];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncMode {
+    Fast,
+    Server,
+}
+
+fn truthy(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+}
+
+/// Resolve the Wine/Proton synchronization backend for a shared prefix.
+///
+/// Modern kernels and Wine/Proton builds default to fast synchronization
+/// (NTSYNC when available, falling back to fsync/esync). Setting
+/// `FLIGHTDECK_SYNC_MODE=server` (or explicit disable flags) forces classic
+/// wineserver synchronization consistently across the game and its helpers.
+pub fn sync_mode(env: &BTreeMap<String, String>) -> SyncMode {
+    if let Some(raw) = env.get("FLIGHTDECK_SYNC_MODE").map(|v| v.trim())
+        && !raw.is_empty()
+    {
+        if raw.eq_ignore_ascii_case("server")
+            || raw.eq_ignore_ascii_case("wineserver")
+            || raw.eq_ignore_ascii_case("compat")
+            || raw.eq_ignore_ascii_case("compatibility")
+        {
+            return SyncMode::Server;
+        }
+        if raw.eq_ignore_ascii_case("fast")
+            || raw.eq_ignore_ascii_case("ntsync")
+            || raw.eq_ignore_ascii_case("fsync")
+            || raw.eq_ignore_ascii_case("esync")
+        {
+            return SyncMode::Fast;
+        }
+    }
+    let disabled_by_flag = env.get("PROTON_NO_NTSYNC").is_some_and(|v| truthy(v))
+        || env.get("WINE_DISABLE_FAST_SYNC").is_some_and(|v| truthy(v))
+        || (env.get("WINEFSYNC").map(String::as_str) == Some("0")
+            && env.get("WINEESYNC").map(String::as_str) == Some("0"));
+    if disabled_by_flag {
+        SyncMode::Server
+    } else {
+        SyncMode::Fast
+    }
+}
+
+pub fn apply_sync(env: &mut BTreeMap<String, String>) -> SyncMode {
+    let mode = sync_mode(env);
+    let explicit_fast = env
+        .get("FLIGHTDECK_SYNC_MODE")
+        .map(|v| v.trim())
+        .is_some_and(|raw| {
+            raw.eq_ignore_ascii_case("fast")
+                || raw.eq_ignore_ascii_case("ntsync")
+                || raw.eq_ignore_ascii_case("fsync")
+                || raw.eq_ignore_ascii_case("esync")
+        });
+    match mode {
+        SyncMode::Fast => {
+            if explicit_fast {
+                env.remove("PROTON_NO_NTSYNC");
+                env.remove("WINE_DISABLE_FAST_SYNC");
+                env.insert("WINEFSYNC".into(), "1".into());
+                env.insert("WINEESYNC".into(), "1".into());
+            } else {
+                if env.get("WINEFSYNC").is_none_or(|v| v.trim().is_empty()) {
+                    env.insert("WINEFSYNC".into(), "1".into());
+                }
+                if env.get("WINEESYNC").is_none_or(|v| v.trim().is_empty()) {
+                    env.insert("WINEESYNC".into(), "1".into());
+                }
+            }
+        }
+        SyncMode::Server => {
+            env.insert("WINEESYNC".into(), "0".into());
+            env.insert("WINEFSYNC".into(), "0".into());
+            // Wine 11 uses PROTON_NO_NTSYNC; CachyOS 10 uses WINE_DISABLE_FAST_SYNC.
+            env.insert("PROTON_NO_NTSYNC".into(), "1".into());
+            env.insert("WINE_DISABLE_FAST_SYNC".into(), "1".into());
+        }
+    }
+    mode
+}
+
 pub fn environment(prefix: &Path, runner: &Path) -> BTreeMap<String, String> {
     environment_from(prefix, runner, std::env::vars())
 }
-fn environment_from(
+pub(crate) fn environment_from(
     prefix: &Path,
     runner: &Path,
     inherited: impl IntoIterator<Item = (String, String)>,
@@ -74,14 +159,10 @@ pub(crate) fn inherited_environment(
         .collect()
 }
 fn configure_environment(prefix: &Path, runner: &Path, env: &mut BTreeMap<String, String>) {
+    apply_sync(env);
     for (key, value) in [
         ("WINEARCH", "win64"),
-        ("WINEESYNC", "0"),
-        ("WINEFSYNC", "0"),
-        // Wine 11 uses this switch; CachyOS 10 uses WINE_DISABLE_FAST_SYNC.
-        ("PROTON_NO_NTSYNC", "1"),
         ("WINEDEBUG", "-all"),
-        ("WINE_DISABLE_FAST_SYNC", "1"),
         (
             "WINE_TRACK_WRITECOPY",
             "apps:Fenix.exe,FenixSystem.exe,FenixDisplay.exe,FenixCDU.exe,FlightSimulator2024.exe",
@@ -123,6 +204,7 @@ pub struct Wine<'a> {
     pub log: File,
     pub cancel: &'a AtomicBool,
     fenix: bool,
+    server_sync: bool,
     extra_env: BTreeMap<String, String>,
 }
 impl<'a> Wine<'a> {
@@ -136,6 +218,7 @@ impl<'a> Wine<'a> {
             log: process::log(log)?,
             cancel,
             fenix: true,
+            server_sync: false,
             extra_env: BTreeMap::new(),
         })
     }
@@ -152,11 +235,18 @@ impl<'a> Wine<'a> {
     pub fn without_fenix(&mut self) {
         self.fenix = false;
     }
+    pub(crate) fn use_server_sync(&mut self) {
+        self.server_sync = true;
+    }
     pub(crate) fn set_environment(&mut self, values: BTreeMap<String, String>) {
         self.extra_env = values;
     }
     fn environment(&self) -> BTreeMap<String, String> {
         let mut env = environment(&self.prefix, &self.runner);
+        if self.server_sync {
+            env.insert("FLIGHTDECK_SYNC_MODE".into(), "server".into());
+            apply_sync(&mut env);
+        }
         if !self.fenix {
             for key in [
                 "WINE_TRACK_WRITECOPY",
@@ -206,7 +296,7 @@ impl<'a> Wine<'a> {
             let mut c = Command::new(self.runner.join("files/bin/wineserver"));
             c.arg(arg)
                 .env_clear()
-                .envs(environment(&self.prefix, &self.runner))
+                .envs(self.environment())
                 .stdin(Stdio::null())
                 .stdout(self.log.try_clone()?)
                 .stderr(self.log.try_clone()?);
@@ -258,8 +348,12 @@ impl<'a> StagedWine<'a> {
             (original.dev(), original.ino()) != (copied.dev(), copied.ino()),
             ".NET setup cannot modify the active profile.",
         )?;
+        let mut wine = Wine::new(&stage, runner, log, &ctx.cancel)?;
+        // Isolated offline .NET/Fenix setup uses server sync for deterministic
+        // headless installer execution without affecting live gameplay profiles.
+        wine.use_server_sync();
         Ok(Self {
-            wine: Wine::new(&stage, runner, log, &ctx.cancel)?,
+            wine,
             active,
             identity: (copied.dev(), copied.ino()),
         })
@@ -393,11 +487,38 @@ mod environment_tests {
         assert!(!env.contains_key("WINEDLLPATH"));
         assert_eq!(env["DOTNET_SYSTEM_GLOBALIZATION_USENLS"], "1");
         assert_eq!(env["DOTNET_ReadyToRun"], "0");
-        assert_eq!(env["PROTON_NO_NTSYNC"], "1");
-        assert_eq!(env["WINE_DISABLE_FAST_SYNC"], "1");
+        assert_eq!(env["WINEFSYNC"], "1");
+        assert_eq!(env["WINEESYNC"], "1");
+        assert!(!env.contains_key("PROTON_NO_NTSYNC"));
+        assert!(!env.contains_key("WINE_DISABLE_FAST_SYNC"));
         assert_eq!(
             env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
             "--example-option --disable-features=HideCursorWhileTyping"
         );
+    }
+
+    #[test]
+    fn sync_policy_defaults_to_fast_and_honors_server_fallback() {
+        for fallback in [
+            vec![("FLIGHTDECK_SYNC_MODE", "server")],
+            vec![("PROTON_NO_NTSYNC", "1")],
+            vec![("WINE_DISABLE_FAST_SYNC", "1")],
+            vec![("WINEFSYNC", "0"), ("WINEESYNC", "0")],
+        ] {
+            let env = scoped(&fallback);
+            assert_eq!(env["WINEESYNC"], "0", "{fallback:?}");
+            assert_eq!(env["WINEFSYNC"], "0", "{fallback:?}");
+            assert_eq!(env["PROTON_NO_NTSYNC"], "1", "{fallback:?}");
+            assert_eq!(env["WINE_DISABLE_FAST_SYNC"], "1", "{fallback:?}");
+        }
+        let forced_fast = scoped(&[
+            ("FLIGHTDECK_SYNC_MODE", "fast"),
+            ("PROTON_NO_NTSYNC", "1"),
+            ("WINE_DISABLE_FAST_SYNC", "1"),
+        ]);
+        assert_eq!(forced_fast["WINEFSYNC"], "1");
+        assert_eq!(forced_fast["WINEESYNC"], "1");
+        assert!(!forced_fast.contains_key("PROTON_NO_NTSYNC"));
+        assert!(!forced_fast.contains_key("WINE_DISABLE_FAST_SYNC"));
     }
 }

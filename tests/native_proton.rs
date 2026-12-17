@@ -244,20 +244,53 @@ fn discovery_returns_displayable_labels_for_steam_and_custom_runners() {
         "cachyos-10.0-sunset",
     );
     runner(&custom.join("Proton für Tests"), "synthetic-unicode");
+    let nexus_flat = temp
+        .path()
+        .join(".local/share/nexus-launcher/runtimes/nexus-runtime-v0.5");
+    let nexus_nested = temp
+        .path()
+        .join(".local/share/nexus-launcher/runtimes/nexus-runtime-cachyos/20261216");
+    runner(&nexus_flat, "nexus-runtime-0.5");
+    runner(&nexus_nested, "nexus-runtime-cachyos-20261216");
     let choices = proton::discover(temp.path());
-    for name in [
-        "Proton - Experimental",
-        "proton-cachyos-10.0-sunset",
-        "Proton für Tests",
+    for (name, suffix) in [
+        ("Proton - Experimental", "Proton - Experimental"),
+        ("proton-cachyos-10.0-sunset", "proton-cachyos-10.0-sunset"),
+        ("Proton für Tests", "Proton für Tests"),
+        ("nexus-runtime-v0.5", "nexus-runtime-v0.5"),
+        (
+            "nexus-runtime-cachyos/20261216",
+            "nexus-runtime-cachyos/20261216",
+        ),
     ] {
         let item = choices
             .iter()
             .find(|item| item["label"] == name)
             .expect("runner label is a JSON string");
-        assert!(item["path"].as_str().unwrap().ends_with(name));
+        assert!(item["path"].as_str().unwrap().ends_with(suffix));
         assert!(item["version"].is_string());
         assert!(item["fenix"].is_boolean());
     }
+    let diag_root = temp.path().join("diag-runtime");
+    files::private_dir(&diag_root.join("private")).unwrap();
+    files::atomic_json(
+        &diag_root.join("private/proton-selection.json"),
+        &json!({
+            "schema": 2,
+            "runner": "local/proton-tests/0123456789abcdef0123456789abcdef/runner",
+            "base_prefix": "local/proton-tests/0123456789abcdef0123456789abcdef/previous-prefix",
+            "base_runner": "/opt/base",
+            "version": "nexus-runtime-cachyos-20261216",
+            "base_hashes": {
+                "xgameruntime.dll": "0".repeat(64),
+                "xgameruntime_original.dll": "1".repeat(64),
+                "xodus_store_test.dll": "2".repeat(64),
+            }
+        }),
+    )
+    .unwrap();
+    let diag = proton::diagnostic(Some(&diag_root));
+    assert_eq!(diag["version"], "nexus-runtime-cachyos-20261216");
 }
 #[test]
 fn repeated_switch_and_default_restore_carry_forward_new_addons() {

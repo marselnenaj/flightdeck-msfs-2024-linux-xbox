@@ -24,6 +24,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub type Environment = BTreeMap<String, String>;
+const NORMAL_WINEDEBUG: &str = "-all,err+mmdevapi,err+pulse,err+xaudio2,err+winegstreamer";
+const DIAGNOSTIC_WINEDEBUG: &str = "-all,err+all,warn+gdkc,fixme+gdkc,warn+mmdevapi,warn+pulse,warn+alsa,warn+xaudio2,warn+dsound,warn+winegstreamer";
 pub fn environment(root: &Path) -> Result<(Environment, PathBuf)> {
     let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -75,7 +77,30 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
         "GSX setup is incomplete. Recover it under Mods in Flightdeck before starting MSFS.",
     )?;
     let prefix = root.join("local/msfs-prefix");
-    for (key,value) in [("WINEPREFIX",prefix.to_string_lossy().into_owned()),("WINEARCH","win64".into()),("WINEESYNC","0".into()),("WINEFSYNC","0".into()),("WINEDEBUG","-all,err+all,warn+gdkc,fixme+gdkc,warn+mmdevapi,warn+pulse,warn+alsa,warn+xaudio2,warn+dsound,warn+winegstreamer".into()),("XODUS_USER_RUNTIME","1".into())]{env.insert(key.into(),value);}
+    for (key, value) in [
+        ("WINEPREFIX", prefix.to_string_lossy().into_owned()),
+        ("WINEARCH", "win64".into()),
+        ("XODUS_USER_RUNTIME", "1".into()),
+    ] {
+        env.insert(key.into(), value);
+    }
+    crate::wine::apply_sync(&mut env);
+    if env.get("WINEDEBUG").is_none_or(|v| v.trim().is_empty()) {
+        let verbose = env.get("FLIGHTDECK_DIAGNOSTIC_LOG").is_some_and(|v| {
+            let trimmed = v.trim();
+            trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+        });
+        env.insert(
+            "WINEDEBUG".into(),
+            if verbose {
+                DIAGNOSTIC_WINEDEBUG
+            } else {
+                NORMAL_WINEDEBUG
+            }
+            .into(),
+        );
+    }
+    crate::shader_cache::apply(root, &mut env)?;
     // At this level the renderer names its version, the device it created
     // and each swapchain: a few lines per session. Without them the log of a
     // Direct3D 11 game cannot show whether anything was ever drawn.
@@ -105,6 +130,11 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
             state["state"] == "installed",
             "Fenix setup is incomplete. Restore or finish it in Flightdeck before starting MSFS.",
         )?;
+        let mut helper_env = crate::wine::environment_from(
+            &prefix,
+            &root.join("runner"),
+            env.iter().map(|(k, v)| (k.clone(), v.clone())),
+        );
         for key in [
             "WINE_TRACK_WRITECOPY",
             "WINE_D2D1_DISPLAY_EFFECTS",
@@ -112,12 +142,9 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
             "WINE_DWRITE_UNHINTED_OUTLINES",
             "DOTNET_SYSTEM_GLOBALIZATION_USENLS",
             "DOTNET_ReadyToRun",
-            "PROTON_NO_NTSYNC",
-            "WINE_DISABLE_FAST_SYNC",
             "WINE_FENIX_HELPER_WINDOWS",
         ] {
-            if let Some(value) = crate::wine::environment(&prefix, &root.join("runner")).remove(key)
-            {
+            if let Some(value) = helper_env.remove(key) {
                 env.insert(key.into(), value);
             }
         }
@@ -140,7 +167,6 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
         if portable { "portable" } else { "native" }.into(),
     );
     if portable {
-        env.insert("WINE_DISABLE_FAST_SYNC".into(), "1".into());
         env.insert("WINELOADER".into(), wine.to_string_lossy().into_owned());
         env.insert(
             "WINESERVER".into(),
@@ -441,7 +467,6 @@ pub fn spawn_reserved(ctx: &Context) -> Result<Value> {
     let prepared = (|| -> Result<_> {
         let (mut environment, report) = graphics::prepare(root, initial)?;
         if proton::selection(root)?.is_some() {
-            environment.insert("WINE_DISABLE_FAST_SYNC".into(), "1".into());
             environment.insert(
                 "WINELOADER".into(),
                 runtime::wine(&root.join("runner"))
@@ -530,7 +555,7 @@ mod fenix_environment_tests {
     use super::*;
 
     #[test]
-    fn fenix_game_and_helpers_select_the_same_server_synchronization() {
+    fn fenix_game_and_helpers_select_the_same_synchronization() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         files::private_dir(&root.join("private")).unwrap();
@@ -541,19 +566,64 @@ mod fenix_environment_tests {
         .unwrap();
         let input = Environment::from([("DXVK_HUD".into(), "fps".into())]);
         let plain = game_environment(root, input.clone()).unwrap();
+        assert_eq!(plain["WINEFSYNC"], "1");
+        assert_eq!(plain["WINEESYNC"], "1");
         assert!(!plain.contains_key("PROTON_NO_NTSYNC"));
+        assert!(!plain.contains_key("WINE_DISABLE_FAST_SYNC"));
+        assert_eq!(plain["WINEDEBUG"], NORMAL_WINEDEBUG);
+        assert_eq!(plain["MESA_SHADER_CACHE_MAX_SIZE"], "16G");
+        assert_eq!(
+            plain["VKD3D_SHADER_CACHE_PATH"],
+            root.join("local/shader-cache/vkd3d").to_string_lossy()
+        );
+
         files::atomic_json(
             &root.join(fenix::MARKER),
             &serde_json::json!({"state": "installed"}),
         )
         .unwrap();
-        let game = game_environment(root, input).unwrap();
-        let helper =
-            crate::wine::environment(&root.join("local/msfs-prefix"), &root.join("runner"));
-        for key in ["PROTON_NO_NTSYNC", "WINE_DISABLE_FAST_SYNC"] {
+        let game = game_environment(root, input.clone()).unwrap();
+        let helper = crate::wine::environment_from(
+            &root.join("local/msfs-prefix"),
+            &root.join("runner"),
+            input.clone(),
+        );
+        for key in ["WINEFSYNC", "WINEESYNC"] {
             assert_eq!(game[key], "1", "{key}");
             assert_eq!(game[key], helper[key], "{key}");
         }
+        for key in ["PROTON_NO_NTSYNC", "WINE_DISABLE_FAST_SYNC"] {
+            assert!(!game.contains_key(key), "{key}");
+            assert!(!helper.contains_key(key), "{key}");
+        }
         assert_eq!(game["DXVK_HUD"], "fps");
+
+        let server_input = Environment::from([
+            ("DXVK_HUD".into(), "fps".into()),
+            ("FLIGHTDECK_SYNC_MODE".into(), "server".into()),
+            ("FLIGHTDECK_DIAGNOSTIC_LOG".into(), "1".into()),
+        ]);
+        let server_game = game_environment(root, server_input.clone()).unwrap();
+        let server_helper = crate::wine::environment_from(
+            &root.join("local/msfs-prefix"),
+            &root.join("runner"),
+            server_input,
+        );
+        for key in ["PROTON_NO_NTSYNC", "WINE_DISABLE_FAST_SYNC"] {
+            assert_eq!(server_game[key], "1", "{key}");
+            assert_eq!(server_game[key], server_helper[key], "{key}");
+        }
+        for key in ["WINEFSYNC", "WINEESYNC"] {
+            assert_eq!(server_game[key], "0", "{key}");
+            assert_eq!(server_game[key], server_helper[key], "{key}");
+        }
+        assert_eq!(server_game["WINEDEBUG"], DIAGNOSTIC_WINEDEBUG);
+
+        let custom_debug = game_environment(
+            root,
+            Environment::from([("WINEDEBUG".into(), "-all".into())]),
+        )
+        .unwrap();
+        assert_eq!(custom_debug["WINEDEBUG"], "-all");
     }
 }

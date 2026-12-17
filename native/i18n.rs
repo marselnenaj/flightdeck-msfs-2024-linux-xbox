@@ -50,6 +50,7 @@ pub fn localize(value: &mut Value, locale: &str) {
             for (key, value) in map {
                 if [
                     "label",
+                    "description",
                     "detail",
                     "message",
                     "error",
