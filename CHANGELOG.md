@@ -5,6 +5,11 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.17** (17 December 2026) — Fast sync (NTSYNC/fsync/esync) enabled by
+  default across MSFS, Fenix helpers, and custom Proton runners; managed 16 GiB
+  persistent shader cache for Mesa, NVIDIA, DXVK, and VKD3D-Proton; quieter
+  normal-launch `WINEDEBUG` logging; automatic Nexus Launcher runtime discovery;
+  and clearer NVIDIA compatibility/DLSS status text in Setup.
 - **0.3.16** (12 December 2026) — Automatic healing of broken MSFS game-package,
   runner, and XDG symlinks; self-contained relative internal symlinks for new
   installations; uninstall/repair resilience when the active game package is

@@ -29,6 +29,14 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.17:** Enables Wine/Proton fast synchronization (NTSYNC, fsync, esync)
+  by default across Flightdeck, Fenix helpers, and custom Proton runners (with
+  `FLIGHTDECK_SYNC_MODE=server` as an opt-in fallback), adds a managed 16 GiB
+  persistent shader cache for Mesa, NVIDIA, DXVK, and VKD3D-Proton, reduces
+  normal-launch `WINEDEBUG` overhead (full channels via
+  `FLIGHTDECK_DIAGNOSTIC_LOG=1`), auto-discovers installed Nexus Launcher
+  runtimes, and displays NVIDIA compatibility/DLSS guidance directly in Setup.
+  [Details](docs/changelog.md#0317--17-december-2026)
 - **0.3.16:** Flightdeck automatically heals broken MSFS game/runner/XDG links
   on startup and reconnect when a verified game package still exists in a moved
   workspace, rollback backup or internal update folder; uninstalling and
@@ -43,11 +51,6 @@ The launcher, installer and updater need no Python.
   .NET 10 reboot handling, interrupted Fenix/GSX/Steam Fenix recovery, launch
   preflight guards and systemd D-Bus session detection.
   [Details](docs/changelog.md#0315--9-december-2026)
-- **0.3.14:** MSFS 2024 Deluxe content that showed as an expired trial works
-  again; a player confirmed the fix. Store add-ons are licensed when Microsoft
-  also lists a pre-order SKU for them, and a product withdrawn from the
-  Microsoft catalog no longer hides all owned add-ons.
-  [Details](docs/changelog.md#0314--21-november-2026)
 
 Earlier versions are listed in the [changelog](docs/changelog.md).
 

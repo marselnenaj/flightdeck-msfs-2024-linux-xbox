@@ -1,5 +1,33 @@
 # Changes and release status
 
+## 0.3.17 — 17 December 2026
+
+- Enable Wine/Proton fast synchronization (`WINEFSYNC=1`, `WINEESYNC=1`, and
+  kernel NTSYNC when available) by default for MSFS launches, Fenix helpers,
+  Steam companions, and custom/portable Proton runners instead of forcing
+  `WINEESYNC=0`, `WINEFSYNC=0`, `PROTON_NO_NTSYNC=1`, and
+  `WINE_DISABLE_FAST_SYNC=1`. Game and helper processes share one unified sync
+  policy; set `FLIGHTDECK_SYNC_MODE=server` (or explicit disable flags) if a
+  system needs classic wineserver synchronization. Isolated offline `.NET` and
+  Fenix staging continues to use deterministic server sync.
+- Add a managed persistent shader cache (`local/shader-cache/{mesa,nvidia,dxvk,vkd3d,steam}`)
+  with a default 16 GiB budget (configurable via `private/shader-cache.json` or
+  `FLIGHTDECK_SHADER_CACHE_GIB`, or disabled with `0`/`off`) while preserving
+  any explicit user driver cache overrides.
+- Quiet normal-launch `WINEDEBUG` logging to fatal audio and GStreamer channels
+  (`-all,err+mmdevapi,err+pulse,err+xaudio2,err+winegstreamer`) while keeping
+  startup DXVK/VKD3D renderer identification intact. Set
+  `FLIGHTDECK_DIAGNOSTIC_LOG=1` for full verbose Wine channels or override
+  `WINEDEBUG` directly.
+- Auto-discover installed Nexus Launcher runtimes (flat or `<family>/<release>`
+  under `~/.local/share/nexus-launcher/runtimes`, `~/.local/share/xodus-nexus/runtimes`,
+  and Flatpak Nexus) as well as `/usr/local/share/steam/compatibilitytools.d`
+  in the Proton selector, and preserve `nexus*` version labels in diagnostics.
+- Populate localized `label` and `description` fields in the NVIDIA graphics
+  status snapshot so Setup clearly shows the active mode and explains that
+  compatibility mode disables DLSS, Reflex, and Frame Generation until
+  **NVIDIA features (experimental)** is selected.
+
 ## 0.3.16 — 12 December 2026
 
 - Automatically heal broken MSFS game-package, runner and XDG symlinks on
