@@ -179,8 +179,8 @@ fn steam_companion_cards_and_actions_use_the_selected_profile_in_both_languages(
 -> Result<(), Box<dyn std::error::Error>> {
     for language in [Language::De, Language::En] {
         let mut app = fixture(language, "installed");
-        for kind in ["gsx", "navigraph", "orbx", "mobiflight"] {
-            app.snapshot.insert(kind,json!({"state":"available","source":"steam","runtime_path":"steam:2024:revision","profile_token":"selected-proton-and-prefix","can_change":true,"idle":true,"installed":true,"settings_found":true,"hub_installed":true,"simlink_installed":true,"configured":true,"prepared":true,"engine_ready":true,"package_installed":true,"startup_found":true,"startup":true,"hid_fix":"ready","payload_available":true}));
+        for kind in ["gsx", "navigraph", "orbx", "mobiflight", "sayintentions"] {
+            app.snapshot.insert(kind,json!({"state":"available","source":"steam","runtime_path":"steam:2024:revision","profile_token":"selected-proton-and-prefix","can_change":true,"idle":true,"installed":true,"settings_found":true,"hub_installed":true,"client_installed":true,"dotnet_ready":true,"vc_runtime_ready":true,"webview2_ready":true,"simlink_installed":true,"configured":true,"prepared":true,"engine_ready":true,"package_installed":true,"startup_found":true,"startup":true,"hid_fix":"ready","payload_available":true}));
         }
         for action in [
             Action::Gsx("configure"),
@@ -188,6 +188,7 @@ fn steam_companion_cards_and_actions_use_the_selected_profile_in_both_languages(
             Action::Navigraph("open-simlink"),
             Action::Orbx("open"),
             Action::Mobiflight("open"),
+            Action::SayIntentions("open-client"),
         ] {
             let request = app
                 .request(&action)
@@ -196,12 +197,13 @@ fn steam_companion_cards_and_actions_use_the_selected_profile_in_both_languages(
             assert_eq!(request.body["profile_token"], "selected-proton-and-prefix");
         }
         let mut ui =
-            iced_test::Simulator::with_size(settings(), Size::new(1280.0, 2400.0), app.view());
+            iced_test::Simulator::with_size(settings(), Size::new(1280.0, 2600.0), app.view());
         for title in [
             "GSX Pro",
             "Navigraph",
             "Orbx Central",
             "MobiFlight / WinWing",
+            "SayIntentions.AI",
         ] {
             ui.find(title)?;
         }

@@ -1,5 +1,12 @@
 # Changes and release status
 
+## 0.3.18 — 19 December 2026
+
+- Render the **SayIntentions.AI** card on the **Mods** page for Steam MSFS
+  installations (`native/ui/src/steam.rs`) in addition to Xbox profiles, and
+  include SayIntentions processes in Steam companion cleanup when a Steam
+  simulator session ends (`native/steam_companions.rs`).
+
 ## 0.3.17 — 17 December 2026
 
 - Add prefix-safe experimental **SayIntentions.AI** support under **Mods** for

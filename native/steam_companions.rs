@@ -49,6 +49,13 @@ impl Session {
         if addon.enabled(crate::mobiflight::STARTUP) {
             names.extend_from_slice(crate::mobiflight::PROCESSES);
         }
+        if crate::sayintentions::manager(&addon.prefix)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            names.extend_from_slice(crate::sayintentions::PROCESSES);
+        }
         let prefix_generation = item.prefix_generation();
         let profile = if let Some(profile) = fenix.clone() {
             profile

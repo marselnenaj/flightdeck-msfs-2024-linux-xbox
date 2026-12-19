@@ -29,6 +29,11 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.18:** Shows the **SayIntentions.AI** setup card under **Mods** for
+  Steam MSFS installations as well (previously rendered only on Xbox profiles)
+  and cleans up SayIntentions companion processes when a Steam simulator session
+  exits.
+  [Details](docs/changelog.md#0318--19-december-2026)
 - **0.3.17:** Adds prefix-safe experimental **SayIntentions.AI** support for
   Xbox and Steam (staged `.NET 4.8`, WPF fonts, Visual C++, WebView2, and Update
   Hub with atomic rollback), enables Wine/Proton fast synchronization (NTSYNC,

@@ -5,6 +5,9 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.18** (19 December 2026) — Display the **SayIntentions.AI** card under
+  **Mods** on Steam MSFS installations and stop SayIntentions companion
+  processes when a Steam MSFS session exits.
 - **0.3.17** (17 December 2026) — Prefix-safe experimental SayIntentions.AI
   support (staged `.NET 4.8`, Visual C++, WebView2, and Update Hub with atomic
   rollback) for Xbox and Steam; fast sync (NTSYNC/fsync/esync) enabled by
