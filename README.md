@@ -29,6 +29,12 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.19:** Fixes prefix-staging disk-space checks and slow copies on large
+  MSFS prefixes (e.g. 300+ GB Steam prefixes) by detecting CoW reflinks on
+  Btrfs/XFS and excluding heavy MSFS data (`Packages`, `StreamedPackages`,
+  `RollingCache.ccc`) from SayIntentions.AI and GSX staging copies on ext4 with
+  atomic O(1) rename handoff and crash-safe recovery.
+  [Details](docs/changelog.md#0319--19-december-2026)
 - **0.3.18:** Shows the **SayIntentions.AI** setup card under **Mods** for
   Steam MSFS installations as well (previously rendered only on Xbox profiles)
   and cleans up SayIntentions companion processes when a Steam simulator session

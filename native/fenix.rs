@@ -399,8 +399,11 @@ pub fn install(ctx: &Context, payload: &Path) -> Result<()> {
         bundle::script(name)?;
     }
     let prefix = root.join("local/msfs-prefix");
-    let size = tx::prefix_size(&prefix, &ctx.cancel)?
-        .saturating_add(tx::prefix_size(&original_runner, &ctx.cancel)?);
+    let local_dir = root.join("local");
+    let heavy = tx::heavy_sim_paths(&prefix)?;
+    let size = tx::staging_bytes(&prefix, &local_dir, 0, &[], &ctx.cancel)?.saturating_add(
+        tx::staging_bytes(&original_runner, &local_dir, 0, &[], &ctx.cancel)?,
+    );
     require(
         tx::free_bytes(root)? > size.saturating_add(1024 * 1024 * 1024),
         "Not enough free space for the independent Wine profile and runner copies.",
@@ -489,7 +492,7 @@ pub fn install(ctx: &Context, payload: &Path) -> Result<()> {
             "Copying Wine profile and runner; the original profile remains available …"
         });
         process::copy_tree(&prefix, &staged, &ctx.cancel)?;
-        tx::relocate_prefix_links(&prefix, &staged, &ctx.cancel)?;
+        tx::relocate_prefix_links_excluding(&prefix, &staged, &heavy, &ctx.cancel)?;
         let drive = bundle::contained(&staged, "dosdevices/c:").or_else(|_| {
             let path = staged.join("dosdevices/c:");
             files::directory(&staged.join("dosdevices"), false)?;

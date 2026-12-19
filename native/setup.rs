@@ -109,7 +109,7 @@ pub fn preflight(data: &Value, ctx: &Context) -> Result<Value> {
     } else {
         None
     };
-    let size = tx::prefix_size(prefix, &ctx.cancel)?;
+    let size = tx::staging_bytes(prefix, &dest, 0, &[], &ctx.cancel)?;
     let mut need = size + 16 * 1024 * 1024 + original.metadata()?.len();
     for name in bootstrap::artifact_names(&manifest)? {
         need = need
@@ -165,8 +165,9 @@ fn prepare_with_workspace(
         let game_source = Path::new(string(plan, "game_path")?);
         ctx.progress("Wine-Umgebung wird unabhängig kopiert. Das kann einige Minuten dauern …");
         let fresh = stage.join("local/msfs-prefix");
+        let heavy = tx::heavy_sim_paths(prefix)?;
         process::copy_tree(prefix, &fresh, &ctx.cancel)?;
-        tx::relocate_prefix_links(prefix, &fresh, &ctx.cancel)?;
+        tx::relocate_prefix_links_excluding(prefix, &fresh, &heavy, &ctx.cancel)?;
         let system = tx::prefix_system32(&fresh)?;
         ctx.progress("Geprüfte Kompatibilitätsdateien werden eingesetzt …");
         for name in bootstrap::artifact_names(&plan["manifest"])? {

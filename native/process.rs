@@ -277,6 +277,41 @@ pub fn copy_tree(source: &Path, destination: &Path, cancel: &AtomicBool) -> Resu
         "Die Profilkopie konnte nicht vollständig erstellt werden.",
     )
 }
+pub fn copy_tree_entries(
+    sources: &[PathBuf],
+    destination_dir: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    for chunk in sources.chunks(256) {
+        crate::transaction::interrupted(cancel)?;
+        let mut command = Command::new("cp");
+        command
+            .args([
+                "-R",
+                "-P",
+                "--preserve=links,timestamps",
+                "--reflink=auto",
+                "-t",
+            ])
+            .arg(destination_dir)
+            .arg("--");
+        for source in chunk {
+            command.arg(source);
+        }
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        require(
+            run(&mut command, Duration::from_secs(86400), cancel)?.success(),
+            "Die Profilkopie konnte nicht vollständig erstellt werden.",
+        )?;
+    }
+    Ok(())
+}
 pub fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)

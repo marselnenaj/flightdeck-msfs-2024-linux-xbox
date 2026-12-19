@@ -106,16 +106,18 @@ fn repair(
     wine_processes::idle(&prefix)?;
     let before = owned_tree::identity(&prefix)?;
     let runner = root.join("runner").canonicalize()?;
-    let size = tx::prefix_size(&prefix, &ctx.cancel)?;
+    let local_dir = root.join("local");
+    let heavy = tx::heavy_sim_paths(&prefix)?;
+    let needed = tx::staging_bytes(&prefix, &local_dir, 1024 * 1024 * 1024, &[], &ctx.cancel)?;
     require(
-        tx::free_bytes(root)? > size.saturating_add(1024 * 1024 * 1024),
+        tx::free_bytes(root)? > needed,
         "Für die automatische .NET-Reparatur fehlt Speicherplatz für eine Sicherung der Spielumgebung.",
     )?;
     ctx.progress("Microsoft .NET Framework wird automatisch repariert. Die bisherige Spielumgebung bleibt gesichert …");
-    let stage = tx::new_directory(&root.join("local"), ".framework-repair-")?;
+    let stage = tx::new_directory(&local_dir, ".framework-repair-")?;
     let copied = stage.join("prefix");
     process::copy_tree(&prefix, &copied, &ctx.cancel)?;
-    tx::relocate_prefix_links(&prefix, &copied, &ctx.cancel)?;
+    tx::relocate_prefix_links_excluding(&prefix, &copied, &heavy, &ctx.cancel)?;
     let drive = copied.join("dosdevices/c:");
     files::directory(&copied.join("dosdevices"), false)?;
     if files::exists(&drive) {

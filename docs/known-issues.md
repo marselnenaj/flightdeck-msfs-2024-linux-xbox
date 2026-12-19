@@ -2,8 +2,8 @@
 
 [Deutsch](known-issues.de.md) · [Documentation](index.md)
 
-Status: 19 December 2026, current published launcher **0.3.18**.
-See the [release changes](changelog.md#0318--19-december-2026).
+Status: 19 December 2026, current published launcher **0.3.19**.
+See the [release changes](changelog.md#0319--19-december-2026).
 
 - **MobiFlight setup in 0.3.7:** App installation can finish while WASM/event
   preparation fails because HubHop redirects its old address and now includes

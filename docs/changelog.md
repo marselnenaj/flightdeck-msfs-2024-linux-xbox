@@ -1,5 +1,24 @@
 # Changes and release status
 
+## 0.3.19 — 19 December 2026
+
+- Fix false "insufficient disk space" failures and slow full-prefix copies when
+  preparing SayIntentions.AI, GSX, Fenix, or `.NET` repairs on large MSFS
+  prefixes (especially Steam prefixes storing 300+ GB of `Packages`,
+  `StreamedPackages`, and `RollingCache.ccc` inside `pfx/`):
+  - Detect Copy-on-Write reflink support (`cp --reflink=always` on Btrfs/XFS) so
+    CoW staging checks only the required headroom instead of demanding hundreds
+    of gigabytes of extra free space (`native/transaction.rs`).
+  - On non-reflink filesystems (such as ext4), exclude heavy simulator data
+    (`Packages`, `StreamedPackages`, `RollingCache.ccc`, and in-prefix
+    `InstalledPackagesPath` folders from `UserCfg.opt`) from SayIntentions.AI
+    and GSX staging size checks and copies, then hand them over atomically via
+    O(1) same-filesystem renames during commit with crash-safe recovery and
+    fail-closed cleanup guards.
+  - Skip heavy simulator package trees during internal prefix symlink relocation
+    so large `Community`/`Official` folders cannot hit the 1,000,000-entry walk
+    cap.
+
 ## 0.3.18 — 19 December 2026
 
 - Render the **SayIntentions.AI** card on the **Mods** page for Steam MSFS

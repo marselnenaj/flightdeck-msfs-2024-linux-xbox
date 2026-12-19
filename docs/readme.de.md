@@ -30,6 +30,13 @@ Launcher, Installer und Updater benötigen kein Python.
 
 ## Neu
 
+- **0.3.19:** Behebt falsche Speicherplatz-Fehlermeldungen und langsame
+  Profilkopien bei großen MSFS-Prefixen (z. B. 300+ GB unter Steam): erkennt
+  Copy-on-Write-Reflinks auf Btrfs/XFS und schließt große Simulator-Daten
+  (`Packages`, `StreamedPackages`, `RollingCache.ccc`) bei SayIntentions.AI- und
+  GSX-Kopien auf ext4 aus — inklusive atomarer O(1)-Übergabe und
+  absturzgesicherter Wiederherstellung.
+  [Details](changelog.md#0319--19-december-2026)
 - **0.3.18:** Zeigt die **SayIntentions.AI**-Karte unter **Mods** nun auch für
   Steam-MSFS-Installationen an (zuvor nur bei Xbox-Profilen sichtbar) und
   beendet SayIntentions-Begleitprozesse sauber beim Schließen einer

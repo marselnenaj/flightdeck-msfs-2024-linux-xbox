@@ -202,9 +202,19 @@ fn repair_engine_in(
         assembly.metadata()?.len() > 0 && assembly.metadata()?.len() <= 64 * 1024 * 1024,
         "Die offizielle FSDT-Lizenzbibliothek fehlt.",
     )?;
+    let parent = slot_parent(profile);
+    let reflink = tx::supports_reflink(prefix, &parent);
+    let heavy = tx::heavy_sim_paths(prefix)?;
+    let excluded: &[PathBuf] = if reflink { &[] } else { &heavy };
+    let needed = tx::staging_bytes(
+        prefix,
+        &parent,
+        2 * 1024 * 1024 * 1024,
+        excluded,
+        &ctx.cancel,
+    )?;
     require(
-        tx::free_bytes(prefix)?
-            > tx::prefix_size(prefix, &ctx.cancel)?.saturating_add(2 * 1024 * 1024 * 1024),
+        tx::free_bytes(prefix)? > needed,
         "Für die GSX-Engine-Reparatur fehlt Speicherplatz für eine Profilkopie.",
     )?;
     let relative = directory
@@ -218,8 +228,8 @@ fn repair_engine_in(
     let mut state = json!({"format":1,"id":token,"state":"preparing","operation":"repair-engine","original_prefix_id":fenix::identity(prefix)?,"runner":runner,"prior":marker(root)?});
     files::atomic_json(&root.join(MARKER), &state)?;
     ctx.progress("Das Windows-Profil wird für die GSX-Engine-Reparatur kopiert …");
-    process::copy_tree(prefix, &staged, &ctx.cancel)?;
-    tx::relocate_prefix_links(prefix, &staged, &ctx.cancel)?;
+    tx::copy_tree_excluding(prefix, &staged, excluded, &ctx.cancel)?;
+    tx::relocate_prefix_links_excluding(prefix, &staged, &heavy, &ctx.cancel)?;
     let staged_manager = staged.join(relative);
     owned(&staged_manager, &staged.join("drive_c"))?;
     gsx_engine::install_with(
@@ -248,7 +258,11 @@ fn repair_engine_in(
     )?;
     state["state"] = json!("committing");
     state["staged_prefix_id"] = fenix::identity(&staged)?;
+    if !excluded.is_empty() {
+        state["heavy_paths"] = json!(tx::encode_heavy_paths(excluded)?);
+    }
     files::atomic_json(&root.join(MARKER), &state)?;
+    tx::move_heavy_paths(prefix, &staged, excluded)?;
     tx::publish(prefix, &backup)?;
     tx::publish(&staged, prefix)?;
     profile.rebind_startups(state["original_prefix_id"].clone())?;
@@ -273,9 +287,13 @@ fn prepare_for(ctx: &Context, profile: &Profile) -> Result<()> {
         &ctx.cancel,
         |_| {},
     )?;
+    let parent = slot_parent(profile);
+    let reflink = tx::supports_reflink(&prefix, &parent);
+    let heavy = tx::heavy_sim_paths(&prefix)?;
+    let excluded: &[PathBuf] = if reflink { &[] } else { &heavy };
+    let needed = tx::staging_bytes(&prefix, &parent, 1024 * 1024 * 1024, excluded, &ctx.cancel)?;
     require(
-        tx::free_bytes(&prefix)?
-            > tx::prefix_size(&prefix, &ctx.cancel)?.saturating_add(1024 * 1024 * 1024),
+        tx::free_bytes(&prefix)? > needed,
         "Für die GSX-Vorbereitung fehlt Speicherplatz für eine Profilkopie.",
     )?;
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -284,8 +302,8 @@ fn prepare_for(ctx: &Context, profile: &Profile) -> Result<()> {
     let mut state = json!({"format":1,"id":token,"state":"preparing","original_prefix_id":fenix::identity(&prefix)?,"runner":runner,"prior":marker(root)?});
     files::atomic_json(&root.join(MARKER), &state)?;
     ctx.progress("Das Windows-Profil wird für die GSX-Einrichtung kopiert …");
-    process::copy_tree(&prefix, &staged, &ctx.cancel)?;
-    tx::relocate_prefix_links(&prefix, &staged, &ctx.cancel)?;
+    tx::copy_tree_excluding(&prefix, &staged, excluded, &ctx.cancel)?;
+    tx::relocate_prefix_links_excluding(&prefix, &staged, &heavy, &ctx.cancel)?;
     files::directory(&staged.join("dosdevices"), false)?;
     let drive = staged.join("dosdevices/c:");
     if files::exists(&drive) {
@@ -429,7 +447,11 @@ fn prepare_for(ctx: &Context, profile: &Profile) -> Result<()> {
     )?;
     state["state"] = json!("committing");
     state["staged_prefix_id"] = fenix::identity(&staged)?;
+    if !excluded.is_empty() {
+        state["heavy_paths"] = json!(tx::encode_heavy_paths(excluded)?);
+    }
     files::atomic_json(&root.join(MARKER), &state)?;
+    tx::move_heavy_paths(&prefix, &staged, excluded)?;
     tx::publish(&prefix, &backup)?;
     tx::publish(&staged, &prefix)?;
     profile.rebind_startups(state["original_prefix_id"].clone())?;
@@ -504,6 +526,10 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
         "publish_runtime",
         "Die GSX-Vorbereitung wird zurückgesetzt …",
     )?;
+    let heavy = tx::decode_heavy_paths(&state["heavy_paths"])?;
+    if !heavy.is_empty() {
+        tx::recover_heavy_paths(&prefix, &staged, &backup, &heavy)?;
+    }
     if backup.exists() {
         if prefix.exists() {
             tx::publish(

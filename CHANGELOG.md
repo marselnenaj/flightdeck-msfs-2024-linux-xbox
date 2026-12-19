@@ -5,6 +5,12 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.19** (19 December 2026) — Fix prefix-staging disk-space checks and
+  copies for large MSFS prefixes: detect CoW reflinks (Btrfs/XFS), exclude heavy
+  simulator data (`Packages`, `StreamedPackages`, `RollingCache.ccc`, and
+  in-prefix `InstalledPackagesPath`) from SayIntentions.AI and GSX staging on
+  non-reflink filesystems (ext4) with O(1) atomic handoff and crash-safe
+  recovery, and skip heavy package trees during prefix link relocation.
 - **0.3.18** (19 December 2026) — Display the **SayIntentions.AI** card under
   **Mods** on Steam MSFS installations and stop SayIntentions companion
   processes when a Steam MSFS session exits.

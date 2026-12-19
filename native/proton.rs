@@ -677,8 +677,9 @@ pub fn prepare(
                 && inspect(string(candidate, "path")?)?["hashes"] == candidate["hashes"],
             "Proton wurde während der Vorbereitung aktualisiert. Bitte erneut auswählen.",
         )?;
+        let heavy = tx::heavy_sim_paths(&prefix)?;
         process::copy_tree(&prefix, &fresh, &ctx.cancel)?;
-        tx::relocate_prefix_links(&prefix, &fresh, &ctx.cancel)?;
+        tx::relocate_prefix_links_excluding(&prefix, &fresh, &heavy, &ctx.cancel)?;
         ctx.progress("Die neue Proton-Umgebung wird eingerichtet …");
         let mut command = bootstrap::wine_command(&runner, &fresh);
         let mut media_env = std::env::vars_os().collect();

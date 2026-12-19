@@ -385,9 +385,19 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     } else {
         None
     };
+    let parent = slot_parent(profile);
+    let reflink = tx::supports_reflink(&prefix, &parent);
+    let heavy = tx::heavy_sim_paths(&prefix)?;
+    let excluded: &[PathBuf] = if reflink { &[] } else { &heavy };
+    let needed = tx::staging_bytes(
+        &prefix,
+        &parent,
+        2 * 1024 * 1024 * 1024,
+        excluded,
+        &ctx.cancel,
+    )?;
     require(
-        tx::free_bytes(&prefix)?
-            > tx::prefix_size(&prefix, &ctx.cancel)?.saturating_add(2 * 1024 * 1024 * 1024),
+        tx::free_bytes(&prefix)? > needed,
         "Für die SayIntentions-Vorbereitung fehlt Speicherplatz für eine Profilkopie.",
     )?;
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -403,8 +413,8 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     });
     files::atomic_json(&root.join(MARKER), &state)?;
     ctx.progress("Das Windows-Profil wird für die SayIntentions-Einrichtung kopiert …");
-    process::copy_tree(&prefix, &staged, &ctx.cancel)?;
-    tx::relocate_prefix_links(&prefix, &staged, &ctx.cancel)?;
+    tx::copy_tree_excluding(&prefix, &staged, excluded, &ctx.cancel)?;
+    tx::relocate_prefix_links_excluding(&prefix, &staged, &heavy, &ctx.cancel)?;
     files::directory(&staged.join("dosdevices"), false)?;
     let drive = staged.join("dosdevices/c:");
     if files::exists(&drive) {
@@ -513,7 +523,9 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     })();
     if let Err(error) = result {
         let _ = wine.stop();
-        let _ = fs::remove_dir_all(&staged);
+        if !tx::has_heavy_paths(&staged, excluded) {
+            let _ = fs::remove_dir_all(&staged);
+        }
         if state["prior"].is_null() {
             let _ = fs::remove_file(root.join(MARKER));
         } else {
@@ -535,12 +547,20 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     )?;
     state["state"] = json!("committing");
     state["staged_prefix_id"] = fenix::identity(&staged)?;
+    if !excluded.is_empty() {
+        state["heavy_paths"] = json!(tx::encode_heavy_paths(excluded)?);
+    }
     files::atomic_json(&root.join(MARKER), &state)?;
+    tx::move_heavy_paths(&prefix, &staged, excluded)?;
     tx::publish(&prefix, &backup)?;
     tx::publish(&staged, &prefix)?;
     profile.rebind_startups(state["original_prefix_id"].clone())?;
     state["state"] = json!("ready");
     files::atomic_json(&root.join(MARKER), &state)
+}
+
+pub fn recover(ctx: &Context) -> Result<()> {
+    recover_for(ctx, &Profile::selected(&ctx.launcher)?)
 }
 
 fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
@@ -567,16 +587,24 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
         let _ = wine_processes::stop_prefix(&staged, &profile.runner()?, PROCESSES);
     }
     ctx.progress("Das vorherige Windows-Profil wird wiederhergestellt …");
+    let heavy = tx::decode_heavy_paths(&state["heavy_paths"])?;
+    if !heavy.is_empty() {
+        tx::recover_heavy_paths(prefix, &staged, &backup, &heavy)?;
+    }
     if files::exists(&backup) {
         if files::exists(prefix) {
             tx::publish(prefix, &after)?;
         }
         tx::publish(&backup, prefix)?;
-        if files::exists(&after) {
+        if files::exists(&after) && !tx::has_heavy_paths(&after, &heavy) {
             let _ = fs::remove_dir_all(&after);
         }
     }
     if files::exists(&staged) {
+        require(
+            !tx::has_heavy_paths(&staged, &heavy),
+            "Das temporäre Profil enthält noch Simulator-Paketdaten und wurde nicht gelöscht.",
+        )?;
         fs::remove_dir_all(&staged)?;
     }
     if state["prior"].is_null() {
