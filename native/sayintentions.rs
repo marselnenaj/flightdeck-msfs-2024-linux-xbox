@@ -55,12 +55,16 @@ pub const WEBVIEW2_X64_SHA256: &str =
     "00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb";
 
 const WEBVIEW2_GUID: &str = "{f3017226-fe2a-4295-8bdf-00c3a9a7e4c5}";
-const WEBVIEW2_POLICY_KEY: &str =
+const WEBVIEW2_POLICY_HKLM: &str =
+    r"HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
+const WEBVIEW2_POLICY_HKCU: &str =
     r"HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
 const WEBVIEW2_EXTRA_FLAGS: &[&str] = &[
     "--no-sandbox",
     "--disable-gpu",
+    "--disable-gpu-sandbox",
     "--disable-gpu-compositing",
+    "--disable-direct-composition",
     "--disable-features=HideCursorWhileTyping",
 ];
 // Windows exit codes truncated to low byte under Wine: 0 = success,
@@ -304,15 +308,132 @@ fn webview2_arguments(existing: Option<&str>) -> String {
     parts.join(" ")
 }
 
+/// Check whether the HKLM per-executable WebView2 policy for SayIntentions.AI
+/// is present with the required software/non-DirectComposition flags.
+/// Elevated Wine/Proton processes ignore HKCU and environment overrides for
+/// WebView2, so HKLM in system.reg is required for rendering to work.
+pub fn webview2_policy_ready(prefix: &Path) -> bool {
+    files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+        .map(|raw| {
+            let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+            let mut inside = false;
+            for line in text.lines() {
+                if line.starts_with('[') {
+                    inside = line.contains(
+                        r"software\\policies\\microsoft\\edge\\webview2\\additionalbrowserarguments",
+                    );
+                } else if inside && let Some(val) = line.strip_prefix("\"sayintentionsai.exe\"=\"")
+                {
+                    return val.contains("--no-sandbox")
+                        && val.contains("--disable-gpu")
+                        && val.contains("--disable-gpu-sandbox")
+                        && val.contains("--disable-gpu-compositing")
+                        && val.contains("--disable-direct-composition");
+                }
+            }
+            false
+        })
+        .unwrap_or(false)
+}
+
 /// Apply per-executable WebView2 policy inside the prefix so SayIntentions.AI
-/// receives Linux-safe WebView2 flags even when MSFS launches it via exe.xml
-/// without affecting Fenix or other WebView2 apps in the same prefix.
-fn apply_webview2_policy(wine: &Wine<'_>) -> Result<()> {
+/// receives Linux-safe WebView2 flags under elevated Wine/Proton sessions
+/// (both standalone and MSFS exe.xml auto-start) without affecting Fenix or
+/// other WebView2 apps in the same prefix.
+fn apply_webview2_policy(wine: &Wine<'_>, extra_exe: Option<&Path>) -> Result<()> {
     let flags = WEBVIEW2_EXTRA_FLAGS.join(" ");
-    for exe in ["SayIntentionsAI.exe", UPDATER_EXE] {
-        wine.reg(WEBVIEW2_POLICY_KEY, exe, &flags, "REG_SZ")?;
+    let mut names: BTreeSet<String> = ["SayIntentionsAI.exe", UPDATER_EXE, "sayintentions.exe"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if let Some(name) = extra_exe
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && !n.contains(['\0', '\r', '\n']))
+    {
+        names.insert(name.to_owned());
+    }
+    for exe in names {
+        for view in ["/reg:64", "/reg:32"] {
+            wine.run(
+                &[
+                    "reg",
+                    "add",
+                    WEBVIEW2_POLICY_HKLM,
+                    "/v",
+                    &exe,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &flags,
+                    "/f",
+                    view,
+                ],
+                None,
+                &[0],
+                Duration::from_secs(60),
+            )?;
+        }
+        wine.reg(WEBVIEW2_POLICY_HKCU, &exe, &flags, "REG_SZ")?;
     }
     Ok(())
+}
+
+/// Ensure existing Steam SayIntentions auto-start prefixes have the HKLM
+/// WebView2 policy applied before Steam launches MSFS, stopping the idle
+/// wineserver afterwards so Proton's waitforexitandrun never hangs.
+pub(crate) fn ensure_autostart_policy_for_steam(
+    state_dir: &Path,
+    item: &crate::installations::Installation,
+) {
+    let addon_root = Profile::steam_root(state_dir, item);
+    if !files::exists(&addon_root.join(STARTUP)) {
+        return;
+    }
+    let prefix = item.prefix();
+    if !files::exists(&prefix.join("system.reg")) || webview2_policy_ready(&prefix) {
+        return;
+    }
+    let profile = Profile::steam(state_dir, item.clone());
+    if !profile.enabled(STARTUP) {
+        return;
+    }
+    let cancel = AtomicBool::new(false);
+    if let Ok(wine) = build_launch_wine(&profile, &cancel, false) {
+        let client = manager(&prefix)
+            .ok()
+            .flatten()
+            .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
+        let _ = apply_webview2_policy(&wine, client.as_deref());
+        let _ = profile.stop(&[]);
+    }
+}
+
+/// Ensure existing Xbox SayIntentions auto-start runtimes have the HKLM
+/// WebView2 policy applied before MSFS starts.
+pub(crate) fn ensure_autostart_policy_for_xbox(root: &Path) {
+    if !files::exists(&root.join(STARTUP)) {
+        return;
+    }
+    let prefix = root.join("local/msfs-prefix");
+    if !files::exists(&prefix.join("system.reg")) || webview2_policy_ready(&prefix) {
+        return;
+    }
+    let Ok(profile) = Profile::xbox(root) else {
+        return;
+    };
+    if !profile.enabled(STARTUP) {
+        return;
+    }
+    let cancel = AtomicBool::new(false);
+    if let Ok(wine) = build_launch_wine(&profile, &cancel, false) {
+        let client = manager(&prefix)
+            .ok()
+            .flatten()
+            .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
+        let _ = apply_webview2_policy(&wine, client.as_deref());
+        let _ = profile.stop(&[]);
+    }
 }
 
 fn windows_path(path: &Path, prefix: &Path) -> Result<String> {
@@ -693,7 +814,7 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
             Duration::from_secs(600),
         )?;
         let _ = remove_run_entries(&wine.wine, &staged);
-        let _ = apply_webview2_policy(&wine.wine);
+        let _ = apply_webview2_policy(&wine.wine, None);
         wine.stop()?;
         require(
             manager(&staged)?.is_some(),
@@ -898,6 +1019,9 @@ fn open_client_live(profile: &Profile) -> Result<()> {
     )?;
     let cancel = AtomicBool::new(false);
     let wine = build_launch_wine(profile, &cancel, true)?;
+    if !webview2_policy_ready(&profile.prefix) {
+        let _ = apply_webview2_policy(&wine, Some(&client));
+    }
     let mut cmd = wine.command()?;
     cmd.arg(&client).current_dir(&directory);
     let mut child = process::spawn(&mut cmd, None)?;
@@ -924,6 +1048,9 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
         )
     };
     let wine = build_launch_wine(profile, &ctx.cancel, false)?;
+    if !webview2_policy_ready(&profile.prefix) {
+        let _ = apply_webview2_policy(&wine, Some(&target));
+    }
     ctx.progress(if client_only {
         "SayIntentions.AI läuft. Schließe die App vor einem Steam-Start vollständig, oder aktiviere den Autostart mit MSFS."
     } else {
@@ -1236,8 +1363,13 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
                 profile.validate(false)?;
                 wine_processes::idle(&profile.prefix)?;
                 configure_for(&profile, true)?;
+                let client = manager(&profile.prefix)?
+                    .as_deref()
+                    .map(|dir| client_executable(dir, &profile.prefix))
+                    .transpose()?
+                    .flatten();
                 let wine = profile.wine(ctx, "sayintentions-startup.log")?;
-                let _ = apply_webview2_policy(&wine);
+                let _ = apply_webview2_policy(&wine, client.as_deref());
                 let _ = profile.stop(&[]);
                 "SayIntentions.AI startet jetzt automatisch mit MSFS."
             }
@@ -1357,7 +1489,40 @@ mod tests {
         assert!(flags.contains("--custom-flag"));
         assert_eq!(flags.matches("--no-sandbox").count(), 1);
         assert!(flags.contains("--disable-gpu"));
+        assert!(flags.contains("--disable-gpu-sandbox"));
         assert!(flags.contains("--disable-gpu-compositing"));
+        assert!(flags.contains("--disable-direct-composition"));
         assert!(flags.contains("--disable-features=HideCursorWhileTyping"));
+    }
+
+    #[test]
+    fn webview2_policy_requires_hklm_entry_with_direct_composition_disabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path();
+        assert!(!webview2_policy_ready(prefix));
+
+        // HKCU-only policy in user.reg is ignored by elevated Wine/Proton apps.
+        fs::write(
+            prefix.join("user.reg"),
+            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-direct-composition\"\n",
+        )
+        .unwrap();
+        assert!(!webview2_policy_ready(prefix));
+
+        // Older HKLM policy missing --disable-direct-composition must trigger upgrade.
+        fs::write(
+            prefix.join("system.reg"),
+            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-compositing\"\n",
+        )
+        .unwrap();
+        assert!(!webview2_policy_ready(prefix));
+
+        // Complete HKLM policy is recognized.
+        fs::write(
+            prefix.join("system.reg"),
+            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-direct-composition --disable-features=HideCursorWhileTyping\"\n",
+        )
+        .unwrap();
+        assert!(webview2_policy_ready(prefix));
     }
 }

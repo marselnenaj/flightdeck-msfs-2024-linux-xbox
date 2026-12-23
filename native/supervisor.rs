@@ -427,6 +427,7 @@ pub fn run_with_state(root: &Path, lease: Option<i32>, state_dir: &Path) -> Resu
     // MSFS reads exe.xml at its start: check the Fenix entry before that and
     // record which Fenix processes this session starts.
     let mut fenix_watch = crate::fenix_autostart::runtime_session(&root);
+    crate::sayintentions::ensure_autostart_policy_for_xbox(&root);
     let mut session = Session {
         root: &root,
         service: None,

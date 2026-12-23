@@ -5,6 +5,15 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.22** (23 December 2026) — Fix blank main panel, map, and popup windows
+  in **SayIntentions.AI** under Wine/Proton: write per-executable WebView2
+  policies to **`HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`**
+  (`/reg:64` and `/reg:32`, plus `HKCU`) because elevated Wine/Proton processes
+  ignore `HKCU` and `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` overrides, add
+  `--disable-direct-composition` and `--disable-gpu-sandbox` alongside
+  `--no-sandbox --disable-gpu --disable-gpu-compositing`, and automatically
+  apply the updated policy on SayIntentions launch and MSFS auto-start without
+  affecting Fenix or requiring a fresh prepare.
 - **0.3.21** (23 December 2026) — Overhaul the **Updates** page UX (1-click
   **Download & install update** CTA, clear blocker banners with direct **Open
   Saves** links across Updates/Setup/Mods/Diagnostics, accurate status pills and

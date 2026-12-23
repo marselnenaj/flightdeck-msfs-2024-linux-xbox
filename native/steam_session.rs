@@ -157,6 +157,7 @@ pub fn launch(app: &Arc<Launcher>) -> Result<Value> {
     }
     // MSFS reads exe.xml at its start; a Fenix entry is checked before that.
     crate::steam_fenix::ensure_autostart(&app.state_dir, &item);
+    crate::sayintentions::ensure_autostart_policy_for_steam(&app.state_dir, &item);
     let child = process::spawn(&mut command(&item, false)?, None)?;
     s.steam_notice.clear();
     s.started = Some(Instant::now());

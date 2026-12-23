@@ -1,5 +1,27 @@
 # Changes and release status
 
+## 0.3.22 — 23 December 2026
+
+- Fix blank main panel, live map, and popup windows in **SayIntentions.AI**
+  under Wine/Proton (`native/sayintentions.rs`, `native/steam_session.rs`,
+  `native/supervisor.rs`):
+  - Microsoft Edge WebView2 ignores both `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
+    and `HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`
+    when the host app runs elevated — which is always true in Wine/Proton. Write
+    per-executable policies for `SayIntentionsAI.exe`,
+    `SayIntentionsUpdater3.exe`, and `sayintentions.exe` to
+    **`HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`**
+    (in both `/reg:64` and `/reg:32` views, plus `HKCU`) without touching `*`,
+    Fenix, or MSFS.
+  - Add `--disable-direct-composition` and `--disable-gpu-sandbox` alongside
+    `--no-sandbox`, `--disable-gpu`, `--disable-gpu-compositing`, and
+    `--disable-features=HideCursorWhileTyping` so Chromium WebView2 renders
+    through software presentation instead of Wine's stubbed DirectComposition.
+  - Automatically apply the `HKLM` policy if missing when opening
+    SayIntentions.AI (standalone or live into running MSFS) and before Steam or
+    Xbox MSFS launch when SayIntentions auto-start is enabled, so existing
+    installations pick up the fix immediately without re-running Prepare.
+
 ## 0.3.21 — 23 December 2026
 
 - Overhaul **Updates**, **Setup**, **Mods**, **Saves**, and **Diagnostics** UX
