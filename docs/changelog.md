@@ -1,5 +1,28 @@
 # Changes and release status
 
+## 0.3.23 — 23 December 2026
+
+- Fix intermittent blanking and partial WebView2 rendering in
+  **SayIntentions.AI** while the app is active (`native/sayintentions.rs`):
+  - Add `--in-process-gpu` and `--disable-software-rasterizer` to the
+    per-executable `HKLM` (`/reg:64` and `/reg:32`) and `HKCU`
+    `AdditionalBrowserArguments` policies so Chromium WebView2 composes
+    in-process without SwiftShader/out-of-process GPU surface stalls.
+  - Disable `d3d9` strictly for SayIntentions WPF executables
+    (`SayIntentionsAI.exe`, `SayIntentionsUpdater3.exe`, `sayintentions.exe`)
+    via `HKCU\Software\Wine\AppDefaults\<exe>\DllOverrides` (`"d3d9"=""`) so
+    WPF hardware D3D9 repaints no longer overdraw or blank the embedded
+    WebView2 child HWND when the UI updates, without affecting MSFS or Fenix.
+  - Set `mscoree=native` strictly for `si_telemetry.exe` when .NET Framework
+    4.8 is installed in the prefix, and ensure `WebView2Loader.dll` from
+    `runtimes/win-x64/native/` is copied beside `SayIntentionsAI.exe` when
+    missing or updated.
+  - Automatically upgrade existing `0.3.22` installations on next launch or
+    MSFS auto-start without requiring a fresh Prepare.
+- Add `--disable-gpu-sandbox` to **Navigraph Hub** launch flags and apply the
+  same Linux-safe Electron flags during OAuth callback forwarding
+  (`native/navigraph.rs`, `native/navigraph/handler.rs`, #37).
+
 ## 0.3.22 — 23 December 2026
 
 - Fix blank main panel, live map, and popup windows in **SayIntentions.AI**

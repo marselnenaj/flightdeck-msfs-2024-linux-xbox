@@ -40,6 +40,12 @@ const SIMLINK_EXE: &str = "NavigraphSimlink.exe";
 const SIMLINK_SETTINGS: &str = "AppData/Roaming/Navigraph/Charts/.settings";
 pub const HUB: &[&str] = &["navigraph hub.exe"];
 pub const SIMLINK: &[&str] = &["navigraphsimlink.exe"];
+pub(super) const HUB_FLAGS: &[&str] = &[
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-gpu-sandbox",
+    "--disable-features=HideCursorWhileTyping",
+];
 /// Browser sign-in returns through these private URI schemes.
 pub const SCHEMES: &[(&str, App)] = &[
     ("navigraph-desktop", App::Hub),
@@ -609,18 +615,11 @@ fn open_hub(ctx: &Context, profile: &Profile) -> Result<()> {
     ctx.progress(
         "Melde dich in Navigraph Hub an und installiere die Navdata. Schließe Hub danach vollständig.",
     );
-    let result = interactive(
-        ctx,
-        profile,
-        &wine,
-        &[
-            &directory.join(HUB_EXE),
-            Path::new("--no-sandbox"),
-            Path::new("--disable-gpu"),
-            Path::new("--disable-features=HideCursorWhileTyping"),
-        ],
-        HUB,
-    );
+    let hub_exe = directory.join(HUB_EXE);
+    let mut args: Vec<&Path> = Vec::with_capacity(1 + HUB_FLAGS.len());
+    args.push(&hub_exe);
+    args.extend(HUB_FLAGS.iter().map(Path::new));
+    let result = interactive(ctx, profile, &wine, &args, HUB);
     let cleanup = remove_run_entries(&wine, &prefix);
     let stopped = profile.stop(HUB);
     result.and(cleanup).and(stopped)

@@ -190,8 +190,11 @@ pub fn forward(state_dir: &Path, url: &str) -> Result<()> {
     let cancel = AtomicBool::new(false);
     let wine = profile.wine_with_cancel(&cancel, "navigraph-sign-in.log")?;
     let mut command = wine.command()?;
+    command.arg(&executable);
+    if app == App::Hub {
+        command.args(HUB_FLAGS);
+    }
     command
-        .arg(&executable)
         .arg(url)
         .current_dir(executable.parent().unwrap_or(&profile.root));
     let mut child = process::spawn(&mut command, None)?;

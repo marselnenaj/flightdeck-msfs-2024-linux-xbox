@@ -61,9 +61,11 @@ const WEBVIEW2_POLICY_HKCU: &str =
     r"HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
 const WEBVIEW2_EXTRA_FLAGS: &[&str] = &[
     "--no-sandbox",
+    "--in-process-gpu",
     "--disable-gpu",
     "--disable-gpu-sandbox",
     "--disable-gpu-compositing",
+    "--disable-software-rasterizer",
     "--disable-direct-composition",
     "--disable-features=HideCursorWhileTyping",
 ];
@@ -308,12 +310,25 @@ fn webview2_arguments(existing: Option<&str>) -> String {
     parts.join(" ")
 }
 
-/// Check whether the HKLM per-executable WebView2 policy for SayIntentions.AI
-/// is present with the required software/non-DirectComposition flags.
+fn reg_section_has(text: &str, section_needle: &str, entry_lower: &str) -> bool {
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            inside = line.contains(section_needle);
+        } else if inside && line.trim() == entry_lower {
+            return true;
+        }
+    }
+    false
+}
+
+/// Check whether the HKLM per-executable WebView2 policy and Wine per-app
+/// overrides for SayIntentions.AI are present with the required flags.
 /// Elevated Wine/Proton processes ignore HKCU and environment overrides for
-/// WebView2, so HKLM in system.reg is required for rendering to work.
+/// WebView2, so HKLM in system.reg is required; per-app d3d9=d prevents WPF's
+/// D3D9 swapchain from overdrawing/blanking the embedded WebView2 child HWND.
 pub fn webview2_policy_ready(prefix: &Path) -> bool {
-    files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+    let hklm_ok = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
         .map(|raw| {
             let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
             let mut inside = false;
@@ -325,22 +340,87 @@ pub fn webview2_policy_ready(prefix: &Path) -> bool {
                 } else if inside && let Some(val) = line.strip_prefix("\"sayintentionsai.exe\"=\"")
                 {
                     return val.contains("--no-sandbox")
+                        && val.contains("--in-process-gpu")
                         && val.contains("--disable-gpu")
                         && val.contains("--disable-gpu-sandbox")
                         && val.contains("--disable-gpu-compositing")
+                        && val.contains("--disable-software-rasterizer")
                         && val.contains("--disable-direct-composition");
                 }
             }
             false
         })
+        .unwrap_or(false);
+    if !hklm_ok {
+        return false;
+    }
+    files::read(&prefix.join("user.reg"), 64 * 1024 * 1024)
+        .map(|raw| {
+            let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+            let d3d9_ok = reg_section_has(
+                &text,
+                r"software\\wine\\appdefaults\\sayintentionsai.exe\\dlloverrides",
+                "\"d3d9\"=\"\"",
+            ) && reg_section_has(
+                &text,
+                r"software\\wine\\appdefaults\\sayintentionsupdater3.exe\\dlloverrides",
+                "\"d3d9\"=\"\"",
+            );
+            let telemetry_ok = !framework::status(prefix).ready
+                || reg_section_has(
+                    &text,
+                    r"software\\wine\\appdefaults\\si_telemetry.exe\\dlloverrides",
+                    "\"mscoree\"=\"native\"",
+                );
+            d3d9_ok && telemetry_ok
+        })
         .unwrap_or(false)
 }
 
-/// Apply per-executable WebView2 policy inside the prefix so SayIntentions.AI
-/// receives Linux-safe WebView2 flags under elevated Wine/Proton sessions
-/// (both standalone and MSFS exe.xml auto-start) without affecting Fenix or
-/// other WebView2 apps in the same prefix.
-fn apply_webview2_policy(wine: &Wine<'_>, extra_exe: Option<&Path>) -> Result<()> {
+/// Ensure WebView2Loader.dll sits beside SayIntentionsAI.exe when SayIntentions
+/// ships it under runtimes/win-x64/native, so Wine/.NET locates it reliably.
+pub fn ensure_webview2_loader(prefix: &Path, extra_exe: Option<&Path>) -> Result<bool> {
+    let mut dirs = BTreeSet::new();
+    if let Ok(Some(dir)) = manager(prefix) {
+        dirs.insert(dir);
+    }
+    if let Some(dir) = extra_exe.and_then(Path::parent)
+        && dir.is_dir()
+        && contained(dir, prefix).is_ok()
+    {
+        dirs.insert(dir.canonicalize()?);
+    }
+    let mut copied = false;
+    for dir in dirs {
+        let source = dir.join("runtimes/win-x64/native/WebView2Loader.dll");
+        if !source.is_file() || source.symlink_metadata()?.is_symlink() {
+            continue;
+        }
+        contained(&source, prefix)?;
+        let raw = files::read(&source, 32 * 1024 * 1024)?;
+        if !framework::is_native_pe_header(&raw, framework::PE_MACHINE_AMD64) {
+            continue;
+        }
+        let target = dir.join("WebView2Loader.dll");
+        if files::exists(&target) {
+            if target.symlink_metadata()?.is_symlink() {
+                continue;
+            }
+            if files::read(&target, 32 * 1024 * 1024).is_ok_and(|cur| cur == raw) {
+                continue;
+            }
+        }
+        files::atomic(&target, &raw)?;
+        copied = true;
+    }
+    Ok(copied)
+}
+
+/// Apply per-executable WebView2 policy and Wine AppDefaults overrides inside
+/// the prefix so SayIntentions.AI renders reliably under elevated Wine/Proton
+/// sessions (both standalone and MSFS exe.xml auto-start) without affecting
+/// Fenix or other apps in the same prefix.
+fn apply_webview2_policy(wine: &Wine<'_>, prefix: &Path, extra_exe: Option<&Path>) -> Result<()> {
     let flags = WEBVIEW2_EXTRA_FLAGS.join(" ");
     let mut names: BTreeSet<String> = ["SayIntentionsAI.exe", UPDATER_EXE, "sayintentions.exe"]
         .into_iter()
@@ -353,7 +433,7 @@ fn apply_webview2_policy(wine: &Wine<'_>, extra_exe: Option<&Path>) -> Result<()
     {
         names.insert(name.to_owned());
     }
-    for exe in names {
+    for exe in &names {
         for view in ["/reg:64", "/reg:32"] {
             wine.run(
                 &[
@@ -361,7 +441,7 @@ fn apply_webview2_policy(wine: &Wine<'_>, extra_exe: Option<&Path>) -> Result<()
                     "add",
                     WEBVIEW2_POLICY_HKLM,
                     "/v",
-                    &exe,
+                    exe,
                     "/t",
                     "REG_SZ",
                     "/d",
@@ -374,14 +454,26 @@ fn apply_webview2_policy(wine: &Wine<'_>, extra_exe: Option<&Path>) -> Result<()
                 Duration::from_secs(60),
             )?;
         }
-        wine.reg(WEBVIEW2_POLICY_HKCU, &exe, &flags, "REG_SZ")?;
+        wine.reg(WEBVIEW2_POLICY_HKCU, exe, &flags, "REG_SZ")?;
+        // Disable D3D9 strictly for SayIntentions WPF executables so WPF's
+        // D3D9 swapchain does not overdraw/blank the embedded WebView2 panel.
+        let overrides_key = format!(r"HKCU\Software\Wine\AppDefaults\{exe}\DllOverrides");
+        wine.reg(&overrides_key, "d3d9", "", "REG_SZ")?;
+    }
+    if framework::status(prefix).ready {
+        wine.reg(
+            r"HKCU\Software\Wine\AppDefaults\si_telemetry.exe\DllOverrides",
+            "mscoree",
+            "native",
+            "REG_SZ",
+        )?;
     }
     Ok(())
 }
 
 /// Ensure existing Steam SayIntentions auto-start prefixes have the HKLM
-/// WebView2 policy applied before Steam launches MSFS, stopping the idle
-/// wineserver afterwards so Proton's waitforexitandrun never hangs.
+/// WebView2 policy and per-app overrides applied before Steam launches MSFS,
+/// stopping the idle wineserver afterwards so Proton's waitforexitandrun never hangs.
 pub(crate) fn ensure_autostart_policy_for_steam(
     state_dir: &Path,
     item: &crate::installations::Installation,
@@ -391,7 +483,15 @@ pub(crate) fn ensure_autostart_policy_for_steam(
         return;
     }
     let prefix = item.prefix();
-    if !files::exists(&prefix.join("system.reg")) || webview2_policy_ready(&prefix) {
+    if !files::exists(&prefix.join("system.reg")) {
+        return;
+    }
+    let client = manager(&prefix)
+        .ok()
+        .flatten()
+        .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
+    let _ = ensure_webview2_loader(&prefix, client.as_deref());
+    if webview2_policy_ready(&prefix) {
         return;
     }
     let profile = Profile::steam(state_dir, item.clone());
@@ -400,23 +500,27 @@ pub(crate) fn ensure_autostart_policy_for_steam(
     }
     let cancel = AtomicBool::new(false);
     if let Ok(wine) = build_launch_wine(&profile, &cancel, false) {
-        let client = manager(&prefix)
-            .ok()
-            .flatten()
-            .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
-        let _ = apply_webview2_policy(&wine, client.as_deref());
+        let _ = apply_webview2_policy(&wine, &prefix, client.as_deref());
         let _ = profile.stop(&[]);
     }
 }
 
 /// Ensure existing Xbox SayIntentions auto-start runtimes have the HKLM
-/// WebView2 policy applied before MSFS starts.
+/// WebView2 policy and per-app overrides applied before MSFS starts.
 pub(crate) fn ensure_autostart_policy_for_xbox(root: &Path) {
     if !files::exists(&root.join(STARTUP)) {
         return;
     }
     let prefix = root.join("local/msfs-prefix");
-    if !files::exists(&prefix.join("system.reg")) || webview2_policy_ready(&prefix) {
+    if !files::exists(&prefix.join("system.reg")) {
+        return;
+    }
+    let client = manager(&prefix)
+        .ok()
+        .flatten()
+        .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
+    let _ = ensure_webview2_loader(&prefix, client.as_deref());
+    if webview2_policy_ready(&prefix) {
         return;
     }
     let Ok(profile) = Profile::xbox(root) else {
@@ -427,11 +531,7 @@ pub(crate) fn ensure_autostart_policy_for_xbox(root: &Path) {
     }
     let cancel = AtomicBool::new(false);
     if let Ok(wine) = build_launch_wine(&profile, &cancel, false) {
-        let client = manager(&prefix)
-            .ok()
-            .flatten()
-            .and_then(|dir| client_executable(&dir, &prefix).ok().flatten());
-        let _ = apply_webview2_policy(&wine, client.as_deref());
+        let _ = apply_webview2_policy(&wine, &prefix, client.as_deref());
         let _ = profile.stop(&[]);
     }
 }
@@ -814,7 +914,8 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
             Duration::from_secs(600),
         )?;
         let _ = remove_run_entries(&wine.wine, &staged);
-        let _ = apply_webview2_policy(&wine.wine, None);
+        let _ = apply_webview2_policy(&wine.wine, &staged, None);
+        let _ = ensure_webview2_loader(&staged, None);
         wine.stop()?;
         require(
             manager(&staged)?.is_some(),
@@ -1019,8 +1120,9 @@ fn open_client_live(profile: &Profile) -> Result<()> {
     )?;
     let cancel = AtomicBool::new(false);
     let wine = build_launch_wine(profile, &cancel, true)?;
+    let _ = ensure_webview2_loader(&profile.prefix, Some(&client));
     if !webview2_policy_ready(&profile.prefix) {
-        let _ = apply_webview2_policy(&wine, Some(&client));
+        let _ = apply_webview2_policy(&wine, &profile.prefix, Some(&client));
     }
     let mut cmd = wine.command()?;
     cmd.arg(&client).current_dir(&directory);
@@ -1048,8 +1150,9 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
         )
     };
     let wine = build_launch_wine(profile, &ctx.cancel, false)?;
+    let _ = ensure_webview2_loader(&profile.prefix, Some(&target));
     if !webview2_policy_ready(&profile.prefix) {
-        let _ = apply_webview2_policy(&wine, Some(&target));
+        let _ = apply_webview2_policy(&wine, &profile.prefix, Some(&target));
     }
     ctx.progress(if client_only {
         "SayIntentions.AI läuft. Schließe die App vor einem Steam-Start vollständig, oder aktiviere den Autostart mit MSFS."
@@ -1369,7 +1472,8 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
                     .transpose()?
                     .flatten();
                 let wine = profile.wine(ctx, "sayintentions-startup.log")?;
-                let _ = apply_webview2_policy(&wine, client.as_deref());
+                let _ = ensure_webview2_loader(&profile.prefix, client.as_deref());
+                let _ = apply_webview2_policy(&wine, &profile.prefix, client.as_deref());
                 let _ = profile.stop(&[]);
                 "SayIntentions.AI startet jetzt automatisch mit MSFS."
             }
@@ -1488,15 +1592,17 @@ mod tests {
         let flags = webview2_arguments(Some("--custom-flag --no-sandbox"));
         assert!(flags.contains("--custom-flag"));
         assert_eq!(flags.matches("--no-sandbox").count(), 1);
+        assert!(flags.contains("--in-process-gpu"));
         assert!(flags.contains("--disable-gpu"));
         assert!(flags.contains("--disable-gpu-sandbox"));
         assert!(flags.contains("--disable-gpu-compositing"));
+        assert!(flags.contains("--disable-software-rasterizer"));
         assert!(flags.contains("--disable-direct-composition"));
         assert!(flags.contains("--disable-features=HideCursorWhileTyping"));
     }
 
     #[test]
-    fn webview2_policy_requires_hklm_entry_with_direct_composition_disabled() {
+    fn webview2_policy_requires_hklm_in_process_gpu_and_per_app_d3d9_override() {
         let temp = tempfile::tempdir().unwrap();
         let prefix = temp.path();
         assert!(!webview2_policy_ready(prefix));
@@ -1504,25 +1610,60 @@ mod tests {
         // HKCU-only policy in user.reg is ignored by elevated Wine/Proton apps.
         fs::write(
             prefix.join("user.reg"),
-            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-direct-composition\"\n",
+            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --in-process-gpu --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-software-rasterizer --disable-direct-composition\"\n",
         )
         .unwrap();
         assert!(!webview2_policy_ready(prefix));
 
-        // Older HKLM policy missing --disable-direct-composition must trigger upgrade.
-        fs::write(
-            prefix.join("system.reg"),
-            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-compositing\"\n",
-        )
-        .unwrap();
-        assert!(!webview2_policy_ready(prefix));
-
-        // Complete HKLM policy is recognized.
+        // 0.3.22 HKLM policy missing --in-process-gpu / --disable-software-rasterizer must trigger upgrade.
         fs::write(
             prefix.join("system.reg"),
             "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-direct-composition --disable-features=HideCursorWhileTyping\"\n",
         )
         .unwrap();
+        assert!(!webview2_policy_ready(prefix));
+
+        // Complete HKLM policy without per-app d3d9=d override in user.reg must still trigger upgrade.
+        fs::write(
+            prefix.join("system.reg"),
+            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --in-process-gpu --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-software-rasterizer --disable-direct-composition --disable-features=HideCursorWhileTyping\"\n",
+        )
+        .unwrap();
+        assert!(!webview2_policy_ready(prefix));
+
+        // Complete HKLM policy + per-app d3d9="" overrides for client and updater is ready.
+        fs::write(
+            prefix.join("user.reg"),
+            "[Software\\\\Wine\\\\AppDefaults\\\\SayIntentionsAI.exe\\\\DllOverrides] 1700000000\n\"d3d9\"=\"\"\n\n[Software\\\\Wine\\\\AppDefaults\\\\SayIntentionsUpdater3.exe\\\\DllOverrides] 1700000000\n\"d3d9\"=\"\"\n",
+        )
+        .unwrap();
         assert!(webview2_policy_ready(prefix));
+    }
+
+    #[test]
+    fn ensure_webview2_loader_copies_valid_pe_and_skips_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path().join("pfx");
+        let app_dir = prefix.join(PROGRAM).join("SayIntentionsAI");
+        let native_dir = app_dir.join("runtimes/win-x64/native");
+        fs::create_dir_all(&native_dir).unwrap();
+        let client = app_dir.join("SayIntentionsAI.exe");
+        let loader_src = native_dir.join("WebView2Loader.dll");
+        let pe = pe_bytes(framework::PE_MACHINE_AMD64);
+        fs::write(&client, &pe).unwrap();
+        fs::write(&loader_src, &pe).unwrap();
+
+        assert!(ensure_webview2_loader(&prefix, Some(&client)).unwrap());
+        assert_eq!(fs::read(app_dir.join("WebView2Loader.dll")).unwrap(), pe);
+        // Second call is an idempotent no-op.
+        assert!(!ensure_webview2_loader(&prefix, Some(&client)).unwrap());
+
+        // Never overwrite through a symlink target.
+        let outside = temp.path().join("outside.dll");
+        fs::write(&outside, b"untouched").unwrap();
+        fs::remove_file(app_dir.join("WebView2Loader.dll")).unwrap();
+        symlink(&outside, app_dir.join("WebView2Loader.dll")).unwrap();
+        assert!(!ensure_webview2_loader(&prefix, Some(&client)).unwrap());
+        assert_eq!(fs::read(&outside).unwrap(), b"untouched");
     }
 }

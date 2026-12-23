@@ -5,6 +5,17 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.23** (23 December 2026) — Fix intermittent blanking and partial
+  rendering in **SayIntentions.AI** when the app is active: add
+  `--in-process-gpu` and `--disable-software-rasterizer` to the per-executable
+  `HKLM`/`HKCU` WebView2 policies, disable `d3d9` strictly for SayIntentions
+  WPF executables (`SayIntentionsAI.exe`, `SayIntentionsUpdater3.exe`,
+  `sayintentions.exe`) via `HKCU\Software\Wine\AppDefaults\...\DllOverrides` so
+  WPF D3D9 repaints no longer overdraw the embedded WebView2 child window,
+  configure `mscoree=native` for `si_telemetry.exe` when .NET 4.8 is ready,
+  ensure `WebView2Loader.dll` is placed beside `SayIntentionsAI.exe`, and
+  propagate `--disable-gpu-sandbox` across both Navigraph Hub launch and OAuth
+  callback forwarding (#37).
 - **0.3.22** (23 December 2026) — Fix blank main panel, map, and popup windows
   in **SayIntentions.AI** under Wine/Proton: write per-executable WebView2
   policies to **`HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`**
