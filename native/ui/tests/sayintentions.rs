@@ -19,11 +19,15 @@ fn fixture(language: Language, prepared: bool, client: bool) -> flightdeck_ui::A
             "dotnet_ready": prepared,
             "vc_runtime_ready": prepared,
             "webview2_ready": prepared,
+            "settings_found": prepared,
+            "startup": false,
             "community_packages": [],
             "can_recover": false,
             "can_change": true,
+            "can_open_client": client,
             "can_stop": false,
             "idle": true,
+            "game_running": false,
             "running": false,
         }),
     );
@@ -96,6 +100,78 @@ fn renders_prepare_and_open_actions_in_both_languages() -> Result<(), Box<dyn st
             ui.into_messages().next(),
             Some(Message::Action(Action::SayIntentions("open-client")))
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn open_client_and_stop_work_while_msfs_is_running_and_autostart_toggles()
+-> Result<(), Box<dyn std::error::Error>> {
+    for language in [Language::De, Language::En] {
+        let mut live = fixture(language, true, true);
+        live.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("external");
+        let si = live
+            .snapshot
+            .get_mut("sayintentions")
+            .expect("sayintentions");
+        si["can_change"] = json!(false);
+        si["idle"] = json!(false);
+        si["game_running"] = json!(true);
+        si["can_open_client"] = json!(true);
+
+        assert!(live.request(&Action::SayIntentions("prepare")).is_none());
+        assert!(
+            live.request(&Action::SayIntentions("startup-enable"))
+                .is_none()
+        );
+        let req = live
+            .request(&Action::SayIntentions("open-client"))
+            .expect("open-client stays enabled while MSFS is running");
+        assert_eq!(req.path, "sayintentions/open-client");
+
+        let mut ui =
+            iced_test::Simulator::with_size(settings(), Size::new(1280.0, 1500.0), live.view());
+        ui.click(if language == Language::De {
+            "SayIntentions.AI öffnen"
+        } else {
+            "Open SayIntentions.AI"
+        })?;
+        assert!(matches!(
+            ui.into_messages().next(),
+            Some(Message::Action(Action::SayIntentions("open-client")))
+        ));
+
+        let si = live
+            .snapshot
+            .get_mut("sayintentions")
+            .expect("sayintentions");
+        si["running"] = json!(true);
+        si["can_open_client"] = json!(false);
+        si["can_stop"] = json!(true);
+        assert!(
+            live.request(&Action::SayIntentions("open-client"))
+                .is_none()
+        );
+        assert_eq!(
+            live.request(&Action::SayIntentions("stop"))
+                .expect("stop works while MSFS is running")
+                .path,
+            "sayintentions/stop"
+        );
+
+        let idle_app = fixture(language, true, true);
+        assert_eq!(
+            idle_app
+                .request(&Action::SayIntentions("startup-enable"))
+                .expect("startup-enable available when idle")
+                .path,
+            "sayintentions/startup-enable"
+        );
+        assert!(
+            idle_app
+                .request(&Action::SayIntentions("startup-disable"))
+                .is_none()
+        );
     }
     Ok(())
 }

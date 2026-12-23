@@ -6,9 +6,11 @@ use crate::{
     backend::{Context, Launcher, string},
     bootstrap,
     error::require,
-    fenix, fenix_setup, files, framework, framework_repair, process, runtime, transaction as tx,
+    fenix, fenix_setup, files, framework, framework_repair, navigraph, process, runtime,
+    transaction as tx,
     wine::{StagedWine, Wine},
     wine_processes,
+    xml::{self, Element, Item},
 };
 use serde_json::{Value, json};
 use std::{
@@ -18,11 +20,15 @@ use std::{
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 pub const MARKER: &str = "private/sayintentions-setup.json";
+pub const STARTUP: &str = "private/sayintentions-startup.json";
 const PROGRAM: &str = "drive_c/Program Files/SayIntentions.AI";
 const UPDATER_EXE: &str = "SayIntentionsUpdater3.exe";
 const CLIENT_EXES: &[&str] = &[
@@ -49,6 +55,8 @@ pub const WEBVIEW2_X64_SHA256: &str =
     "00e9d4b9a1fc262393234092f4aa5ec565479caed2801d2df01634a7429674eb";
 
 const WEBVIEW2_GUID: &str = "{f3017226-fe2a-4295-8bdf-00c3a9a7e4c5}";
+const WEBVIEW2_POLICY_KEY: &str =
+    r"HKCU\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments";
 const WEBVIEW2_EXTRA_FLAGS: &[&str] = &[
     "--no-sandbox",
     "--disable-gpu",
@@ -296,6 +304,176 @@ fn webview2_arguments(existing: Option<&str>) -> String {
     parts.join(" ")
 }
 
+/// Apply per-executable WebView2 policy inside the prefix so SayIntentions.AI
+/// receives Linux-safe WebView2 flags even when MSFS launches it via exe.xml
+/// without affecting Fenix or other WebView2 apps in the same prefix.
+fn apply_webview2_policy(wine: &Wine<'_>) -> Result<()> {
+    let flags = WEBVIEW2_EXTRA_FLAGS.join(" ");
+    for exe in ["SayIntentionsAI.exe", UPDATER_EXE] {
+        wine.reg(WEBVIEW2_POLICY_KEY, exe, &flags, "REG_SZ")?;
+    }
+    Ok(())
+}
+
+fn windows_path(path: &Path, prefix: &Path) -> Result<String> {
+    let drive = prefix.join("drive_c").canonicalize()?;
+    let real = path.canonicalize()?;
+    let relative = real
+        .strip_prefix(drive)
+        .map_err(|_| Error::Invalid("Ungültiger SayIntentions-Programmpfad."))?;
+    Ok(format!(
+        "C:\\{}",
+        relative.to_string_lossy().replace('/', "\\")
+    ))
+}
+
+fn is_client_filename(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "sayintentionsai.exe" | "sayintentions.exe"
+    )
+}
+
+fn is_startup_entry(element: &Element) -> bool {
+    element.named("Launch.Addon")
+        && element.child("Path").is_some_and(|p| {
+            p.text()
+                .trim()
+                .trim_matches('"')
+                .replace('\\', "/")
+                .rsplit('/')
+                .next()
+                .is_some_and(is_client_filename)
+        })
+}
+
+fn startup_enabled_flag(element: &Element) -> bool {
+    element
+        .child("Disabled")
+        .is_none_or(|v| !v.text().trim().eq_ignore_ascii_case("true"))
+}
+
+/// Add, update, or disable the single SayIntentions.AI exe.xml entry while
+/// leaving all other simulator add-ons untouched.
+pub fn startup_document(raw: Option<&[u8]>, executable: &str, enable: bool) -> Result<Vec<u8>> {
+    require(
+        executable.starts_with("C:\\")
+            && executable
+                .rsplit('\\')
+                .next()
+                .is_some_and(is_client_filename)
+            && !executable.contains(['\0', '\r', '\n']),
+        "Ungültiger SayIntentions-Startpfad.",
+    )?;
+    let mut tree = if let Some(raw) = raw {
+        xml::parse(raw)?
+    } else {
+        let mut tree = Element::new("SimBase.Document");
+        tree.start.push_attribute(("Type", "Launch"));
+        tree.start.push_attribute(("version", "1,0"));
+        for (key, value) in [
+            ("Descr", "Launch"),
+            ("Filename", "exe.xml"),
+            ("Disabled", "False"),
+        ] {
+            tree.set(key, value);
+        }
+        tree
+    };
+    require(
+        tree.named("SimBase.Document") && (!enable || startup_enabled_flag(&tree)),
+        "Der automatische Add-on-Start ist in exe.xml ausgeschaltet oder ungültig.",
+    )?;
+    let mut found = false;
+    tree.items.retain(|item| {
+        if let Item::Element(node) = item
+            && is_startup_entry(node)
+        {
+            if found {
+                return false;
+            }
+            found = true;
+        }
+        true
+    });
+    if !found && enable {
+        let mut node = Element::new("Launch.Addon");
+        node.set("Path", executable);
+        tree.items.push(Item::Element(node));
+    }
+    if let Some(node) = tree.items.iter_mut().find_map(|i| match i {
+        Item::Element(n) if is_startup_entry(n) => Some(n),
+        _ => None,
+    }) {
+        if enable {
+            for (key, value) in [
+                ("Name", "SayIntentions.AI"),
+                ("Disabled", "False"),
+                ("ManualLoad", "False"),
+                ("Path", executable),
+            ] {
+                node.set(key, value);
+            }
+        } else {
+            node.set("Disabled", "True");
+        }
+    }
+    tree.bytes()
+}
+
+fn actual_startup(profile: &Profile) -> bool {
+    (|| -> Result<bool> {
+        let path = navigraph::settings_folder_for(profile)?.join("exe.xml");
+        let tree = xml::parse(&files::read(&path, 2 * 1024 * 1024)?)?;
+        Ok(startup_enabled_flag(&tree)
+            && tree.items.iter().any(
+                |i| matches!(i, Item::Element(n) if is_startup_entry(n) && startup_enabled_flag(n)),
+            ))
+    })()
+    .unwrap_or(false)
+}
+
+pub(crate) fn configure_for(profile: &Profile, enable: bool) -> Result<()> {
+    require(complete(&profile.root), INCOMPLETE)?;
+    let directory = manager(&profile.prefix)?;
+    let client = directory
+        .as_deref()
+        .map(|dir| client_executable(dir, &profile.prefix))
+        .transpose()?
+        .flatten();
+    require(
+        !enable || client.is_some(),
+        "Öffne zuerst den SayIntentions-Update-Hub, melde dich an und lade den Client herunter.",
+    )?;
+    let path = navigraph::settings_folder_for(profile)?.join("exe.xml");
+    let raw = if files::exists(&path) {
+        Some(files::read(&path, 2 * 1024 * 1024)?)
+    } else {
+        None
+    };
+    let executable = client
+        .map(|p| windows_path(&p, &profile.prefix))
+        .transpose()?
+        .unwrap_or_else(|| r"C:\Program Files\SayIntentions.AI\SayIntentionsAI.exe".into());
+    let bytes = startup_document(raw.as_deref(), &executable, enable)?;
+    if let Some(raw) = raw
+        && raw != bytes
+    {
+        files::atomic(
+            &profile.root.join("private").join(format!(
+                "sayintentions-exe-{}.xml",
+                uuid::Uuid::new_v4().simple()
+            )),
+            &raw,
+        )?;
+    }
+    files::atomic(&path, &bytes)?;
+    files::atomic_json(
+        &profile.root.join(STARTUP),
+        &json!({"format":1,"enabled":enable,"prefix_id":fenix::identity(&profile.prefix)?}),
+    )
+}
+
 fn remove_run_entries(wine: &Wine<'_>, prefix: &Path) -> Result<()> {
     let reg = prefix.join("user.reg");
     if !files::exists(&reg) {
@@ -514,6 +692,7 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
             Duration::from_secs(600),
         )?;
         let _ = remove_run_entries(&wine.wine, &staged);
+        let _ = apply_webview2_policy(&wine.wine);
         wine.stop()?;
         require(
             manager(&staged)?.is_some(),
@@ -615,23 +794,12 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
-    profile.validate(false)?;
-    require(complete(&profile.root), INCOMPLETE)?;
-    let directory =
-        manager(&profile.prefix)?.ok_or(Error::Invalid("Bereite SayIntentions.AI zuerst vor."))?;
-    let (target, extra_args): (PathBuf, Vec<&str>) = if client_only {
-        let client = client_executable(&directory, &profile.prefix)?.ok_or(Error::Invalid(
-            "Öffne zuerst den SayIntentions-Update-Hub, melde dich an und lade den Client herunter.",
-        ))?;
-        (client, Vec::new())
-    } else {
-        (
-            directory.join(UPDATER_EXE),
-            vec!["/noadmin", "/nobackground"],
-        )
-    };
-    let mut wine = profile.wine(ctx, "sayintentions.log")?;
+fn build_launch_wine<'a>(
+    profile: &Profile,
+    cancel: &'a AtomicBool,
+    live_session: bool,
+) -> Result<Wine<'a>> {
+    let mut wine = profile.wine_with_cancel(cancel, "sayintentions.log")?;
     let log_dir = profile.root.join("private/sayintentions-logs");
     files::private_dir(&log_dir)?;
     let existing_wv2 = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
@@ -669,16 +837,67 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
         env.insert("SteamAppId".into(), item.appid().to_owned());
         env.insert("SteamGameId".into(), item.appid().to_owned());
     }
+    if live_session {
+        // Match the active simulator's wineserver sync mode so launching into
+        // an already-running Steam/Xbox Proton session never mismatches fsync/ntsync.
+        env.extend(wine_processes::session_sync_env(&profile.prefix));
+    }
     wine.set_environment(env);
+    Ok(wine)
+}
+
+/// Launch SayIntentions.AI directly into an already-running MSFS Proton/Wine
+/// session without acquiring Steam's pfx.lock or blocking Flightdeck jobs.
+fn open_client_live(profile: &Profile) -> Result<()> {
+    profile.prepare()?;
+    profile.validate(false)?;
+    require(complete(&profile.root), INCOMPLETE)?;
+    let directory =
+        manager(&profile.prefix)?.ok_or(Error::Invalid("Bereite SayIntentions.AI zuerst vor."))?;
+    let client = client_executable(&directory, &profile.prefix)?.ok_or(Error::Invalid(
+        "Öffne zuerst den SayIntentions-Update-Hub, melde dich an und lade den Client herunter.",
+    ))?;
+    let processes = wine_processes::Processes::new(&profile.prefix)?;
+    require(
+        !processes.any(Some(PROCESSES)),
+        "SayIntentions.AI läuft bereits in diesem Profil.",
+    )?;
+    let cancel = AtomicBool::new(false);
+    let wine = build_launch_wine(profile, &cancel, true)?;
+    let mut cmd = wine.command()?;
+    cmd.arg(&client).current_dir(&directory);
+    let mut child = process::spawn(&mut cmd, None)?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
+    profile.validate(false)?;
+    require(complete(&profile.root), INCOMPLETE)?;
+    let directory =
+        manager(&profile.prefix)?.ok_or(Error::Invalid("Bereite SayIntentions.AI zuerst vor."))?;
+    let (target, extra_args): (PathBuf, Vec<&str>) = if client_only {
+        let client = client_executable(&directory, &profile.prefix)?.ok_or(Error::Invalid(
+            "Öffne zuerst den SayIntentions-Update-Hub, melde dich an und lade den Client herunter.",
+        ))?;
+        (client, Vec::new())
+    } else {
+        (
+            directory.join(UPDATER_EXE),
+            vec!["/noadmin", "/nobackground"],
+        )
+    };
+    let wine = build_launch_wine(profile, &ctx.cancel, false)?;
     ctx.progress(if client_only {
-        "SayIntentions.AI läuft. Schließe die App danach vollständig."
+        "SayIntentions.AI läuft. Schließe die App vor einem Steam-Start vollständig, oder aktiviere den Autostart mit MSFS."
     } else {
         "Melde dich im SayIntentions-Update-Hub an und lade den Client herunter. Schließe die App danach vollständig."
     });
     let mut cmd = wine.command()?;
     cmd.arg(&target).args(&extra_args).current_dir(&directory);
     let mut child = process::spawn(&mut cmd, None)?;
-    let _ = profile.stop(&[]);
     loop {
         if ctx.cancel.load(Ordering::Acquire) {
             let _ = profile.stop(PROCESSES);
@@ -688,6 +907,7 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
         }
         if let Some(status) = child.try_wait()? {
             let _ = remove_run_entries(&wine, &profile.prefix);
+            let _ = profile.stop(PROCESSES);
             require(
                 status.success(),
                 "SayIntentions.AI wurde unerwartet beendet. Details stehen im SayIntentions-Protokoll.",
@@ -748,15 +968,19 @@ pub fn snapshot(app: &Launcher) -> Value {
         "dotnet_ready": false,
         "vc_runtime_ready": false,
         "webview2_ready": false,
+        "settings_found": false,
+        "startup": false,
         "community_packages": [],
         "can_recover": false,
         "idle": false,
+        "game_running": false,
         "verified_in_simulator": false,
         "runtime_path": context,
         "job": job,
         "busy": busy || playing,
         "running": false,
         "can_change": false,
+        "can_open_client": false,
         "can_stop": false,
     });
     if let Ok(profile) = &selected {
@@ -773,6 +997,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             profile.validate(true)?;
             let state = marker(root)?;
             let prefix = profile.prefix.clone();
+            let mut client_installed = false;
             if state.is_some_and(|v| v["state"] != "ready") {
                 value["state"] = json!("interrupted");
                 value["can_recover"] = json!(true);
@@ -780,7 +1005,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             } else {
                 let directory = manager(&prefix)?;
                 let hub_installed = directory.is_some();
-                let client_installed = directory
+                client_installed = directory
                     .as_deref()
                     .map(|dir| client_executable(dir, &prefix))
                     .transpose()?
@@ -790,6 +1015,8 @@ pub fn snapshot(app: &Launcher) -> Value {
                 let vc_ready = vc_runtime_installed(&prefix);
                 let wv2_ready = webview2_installed(&prefix);
                 let prepared = hub_installed && dotnet_ready && vc_ready && wv2_ready;
+                let settings_found = navigraph::settings_folder_for(profile).is_ok();
+                let startup = profile.enabled(STARTUP) && actual_startup(profile);
                 let packages = community_packages(profile);
                 value["state"] = json!("available");
                 value["hub_installed"] = json!(hub_installed);
@@ -797,14 +1024,18 @@ pub fn snapshot(app: &Launcher) -> Value {
                 value["dotnet_ready"] = json!(dotnet_ready);
                 value["vc_runtime_ready"] = json!(vc_ready);
                 value["webview2_ready"] = json!(wv2_ready);
+                value["settings_found"] = json!(settings_found);
+                value["startup"] = json!(startup);
                 value["prepared"] = json!(prepared);
                 value["community_packages"] = json!(packages);
                 value["message"] = json!(if !prepared {
                     "Flightdeck richtet .NET 4.8, Visual C++, WebView2 und den SayIntentions-Update-Hub in einer isolierten Profilkopie ein. Dein aktives MSFS-Profil bleibt bei Fehlern unverändert."
                 } else if !client_installed {
                     "Öffne den SayIntentions-Update-Hub, melde dich im Browser an und lade den Client herunter. Mikrofon- und Simulatorbetrieb unter Linux sind experimentell."
+                } else if startup {
+                    "SayIntentions.AI startet automatisch mit MSFS im selben Profil. Du kannst es auch während einer laufenden MSFS-Sitzung öffnen oder schließen."
                 } else {
-                    "Anmeldung und Abo bleiben bei SayIntentions.AI. Sprach- und Simulatorbetrieb unter Linux sind experimentell."
+                    "Aktiviere den Autostart mit MSFS oder starte zuerst MSFS und öffne SayIntentions.AI danach. Ein vor Steam geöffnetes SayIntentions.AI blockiert sonst Protons Spielstart."
                 });
             }
             let idle = wine_processes::idle(&prefix).is_ok();
@@ -814,13 +1045,26 @@ pub fn snapshot(app: &Launcher) -> Value {
                 None
             };
             let running = processes.as_ref().is_some_and(|p| p.any(Some(PROCESSES)));
+            let game_running = processes
+                .as_ref()
+                .is_some_and(|p| p.any(Some(wine_processes::GAMES)));
             let interactive = job["state"] == "running"
                 && matches!(job["operation"].as_str(), Some("open" | "open-client"))
                 && job["stopping"] != true;
             value["idle"] = json!(idle);
             value["running"] = json!(running);
+            value["game_running"] = json!(game_running);
             value["can_change"] = json!(idle && !busy && !playing && !closing);
-            value["can_stop"] = json!(interactive || (running && !busy && !playing && !closing));
+            value["can_open_client"] = json!(
+                value["state"] == "available"
+                    && client_installed
+                    && !running
+                    && !busy
+                    && !closing
+                    && (idle || game_running)
+            );
+            value["can_stop"] =
+                json!(interactive || (running && !busy && !closing && (!playing || game_running)));
             Ok(())
         })();
         if let Err(error) = result {
@@ -846,9 +1090,36 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
         )?;
     }
     if operation == "stop" {
+        {
+            let s = app.lock();
+            Launcher::open(&s)?;
+        }
         let _ = app.cancel("sayintentions", "");
-        profile.stop(PROCESSES)?;
+        let game_running = profile.prefix.exists()
+            && wine_processes::Processes::new(&profile.prefix)?.any(Some(wine_processes::GAMES));
+        if game_running {
+            wine_processes::stop_named_live(&profile.prefix, PROCESSES, Duration::from_secs(5))?;
+        } else {
+            profile.stop(PROCESSES)?;
+        }
         return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
+    }
+    if operation == "open-client" {
+        let game_running = profile.prefix.exists()
+            && wine_processes::Processes::new(&profile.prefix)?.any(Some(wine_processes::GAMES));
+        if game_running {
+            {
+                let s = app.lock();
+                Launcher::open(&s)?;
+                require(
+                    s.active.is_none(),
+                    "Bitte die laufende Einrichtung zuerst abschließen oder abbrechen.",
+                )?;
+            }
+            profile.current(app)?;
+            open_client_live(&profile)?;
+            return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
+        }
     }
     let custom_installer = data["installer_path"]
         .as_str()
@@ -859,21 +1130,49 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
     let job_op = op.clone();
     let needs_runtime = profile.item.is_none();
     match op.as_str() {
-        "prepare" | "recover" | "open" | "open-client" => {}
+        "prepare" | "recover" | "open" | "open-client" | "startup-enable" | "startup-disable" => {}
         _ => {
             return Err(Error::Invalid("Unbekannter SayIntentions-Vorgang."));
         }
     }
     app.start_job("sayintentions", &job_op, needs_runtime, move |ctx| {
+        profile.current(&ctx.launcher)?;
         let _locks = profile.lease()?;
-        match op.as_str() {
-            "prepare" => prepare_for(ctx, &profile, custom_installer.as_deref())?,
-            "recover" => recover_for(ctx, &profile)?,
-            "open" => open_for(ctx, &profile, false)?,
-            "open-client" => open_for(ctx, &profile, true)?,
+        let message = match op.as_str() {
+            "prepare" => {
+                prepare_for(ctx, &profile, custom_installer.as_deref())?;
+                "SayIntentions-Vorbereitung abgeschlossen."
+            }
+            "recover" => {
+                recover_for(ctx, &profile)?;
+                "Das vorherige Windows-Profil wurde wiederhergestellt."
+            }
+            "open" => {
+                open_for(ctx, &profile, false)?;
+                "SayIntentions-Update-Hub wurde geschlossen."
+            }
+            "open-client" => {
+                open_for(ctx, &profile, true)?;
+                "SayIntentions.AI wurde geschlossen."
+            }
+            "startup-enable" => {
+                profile.validate(false)?;
+                wine_processes::idle(&profile.prefix)?;
+                configure_for(&profile, true)?;
+                let wine = profile.wine(ctx, "sayintentions-startup.log")?;
+                let _ = apply_webview2_policy(&wine);
+                let _ = profile.stop(&[]);
+                "SayIntentions.AI startet jetzt automatisch mit MSFS."
+            }
+            "startup-disable" => {
+                profile.validate(false)?;
+                wine_processes::idle(&profile.prefix)?;
+                configure_for(&profile, false)?;
+                "Der automatische Start von SayIntentions.AI mit MSFS ist ausgeschaltet."
+            }
             _ => unreachable!(),
-        }
-        Ok(json!({"state":"complete","message":"SayIntentions-Vorgang abgeschlossen."}))
+        };
+        Ok(json!({"state":"complete","message":message}))
     })
 }
 

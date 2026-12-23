@@ -129,7 +129,19 @@ pub fn launch(app: &Arc<Launcher>) -> Result<Value> {
         crate::gsx::complete(&addons.root),
         "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
     )?;
+    require(
+        crate::sayintentions::complete(&addons.root),
+        "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
     require(!running(&item)?, "Dieser Simulator läuft bereits in Steam.")?;
+    if item.prefix().exists()
+        && wine_processes::Processes::new(&item.prefix())?
+            .any(Some(crate::sayintentions::PROCESSES))
+    {
+        return Err(Error::Invalid(
+            "SayIntentions.AI läuft noch in diesem Steam-Profil und blockiert sonst Protons Spielstart (waitforexitandrun). Schließe SayIntentions.AI zuerst, starte MSFS und öffne SayIntentions.AI danach, oder aktiviere unter Mods den Autostart mit MSFS.",
+        ));
+    }
     // MSFS reads exe.xml at its start; a Fenix entry is checked before that.
     crate::steam_fenix::ensure_autostart(&app.state_dir, &item);
     let child = process::spawn(&mut command(&item, false)?, None)?;

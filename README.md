@@ -29,6 +29,12 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.20:** Fixes Steam MSFS 2024 failing to launch while SayIntentions.AI is
+  open (Proton `waitforexitandrun` deadlock): adds `exe.xml` auto-start for
+  SayIntentions.AI (with per-app WebView2 registry policy), lets you open and
+  close SayIntentions.AI inside an already-running MSFS session, and cleans up
+  idle `wineserver` processes on exit.
+  [Details](docs/changelog.md#0320--23-december-2026)
 - **0.3.19:** Fixes prefix-staging disk-space checks and slow copies on large
   MSFS prefixes (e.g. 300+ GB Steam prefixes) by detecting CoW reflinks on
   Btrfs/XFS and excluding heavy MSFS data (`Packages`, `StreamedPackages`,

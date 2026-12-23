@@ -34,8 +34,8 @@ pub struct Pins {
 impl Pins {
     pub fn current() -> Self {
         Self {
-            previous_base: "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/v0.3.18/",
-            previous_sha: "205c864eef9d601dd0832883c8900622efee5231f7678241c9eca3241566cd96",
+            previous_base: "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/v0.3.19/",
+            previous_sha: "20bab4633e3fa06b0dba94d57a4256bc5e71630181f360d99f21e4af00abffee",
             native_source_base: Some(
                 "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.15/",
             ),

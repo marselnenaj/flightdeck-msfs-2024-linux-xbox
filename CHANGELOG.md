@@ -5,6 +5,13 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.20** (23 December 2026) — Fix Steam MSFS 2024 hanging on Proton
+  `waitforexitandrun` when using SayIntentions.AI: add `exe.xml` auto-start
+  support for SayIntentions.AI (with per-app WebView2 policy), allow opening
+  and closing SayIntentions.AI inside an already-running MSFS Proton/Wine
+  session (matching the live `wineserver` sync mode without locking `pfx.lock`),
+  shut down idle `wineserver` cleanly on exit, and guard Steam launches if
+  SayIntentions.AI is still running before MSFS starts.
 - **0.3.19** (19 December 2026) — Fix prefix-staging disk-space checks and
   copies for large MSFS prefixes: detect CoW reflinks (Btrfs/XFS), exclude heavy
   simulator data (`Packages`, `StreamedPackages`, `RollingCache.ccc`, and

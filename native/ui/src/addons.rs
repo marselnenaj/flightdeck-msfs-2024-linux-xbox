@@ -1063,8 +1063,12 @@ impl App {
                 Some("recover") => "SayIntentions-Profil wird wiederhergestellt …",
                 _ => "SayIntentions.AI wird eingerichtet …",
             }
+        } else if yes(data, "running") {
+            "SayIntentions.AI läuft"
         } else if yes(data, "can_recover") {
             "SayIntentions-Einrichtung unterbrochen"
+        } else if prepared && client_installed && yes(data, "startup") {
+            "SayIntentions.AI eingerichtet · Autostart aktiv"
         } else if prepared && client_installed {
             "SayIntentions.AI eingerichtet · Flugbetrieb unbestätigt"
         } else if prepared {
@@ -1091,6 +1095,10 @@ impl App {
                     ("WebView2", yes(data, "webview2_ready")),
                     ("Update Hub", hub_installed),
                     ("Client", client_installed),
+                    (
+                        self.tr("Autostart mit MSFS", "Auto-start with MSFS"),
+                        yes(data, "startup"),
+                    ),
                 ]));
                 if !packages.is_empty() {
                     content = content.push(self.paragraph(format!(
@@ -1102,7 +1110,17 @@ impl App {
                         packages.join(", ")
                     )));
                 }
-                if !yes(data, "can_change") && !yes(data, "running") && !active {
+                if self.is_steam() && prepared && client_installed && !yes(data, "game_running") {
+                    content = content.push(self.paragraph(self.tr(
+                        "Für Steam-MSFS: Aktiviere den Autostart mit MSFS oder starte zuerst MSFS und öffne SayIntentions.AI danach. Läuft SayIntentions.AI schon vor dem Steam-Start, wartet Proton (waitforexitandrun) auf das beendete Profil.",
+                        "For Steam MSFS: enable auto-start with MSFS, or start MSFS first and open SayIntentions.AI afterwards. Leaving SayIntentions.AI running before starting Steam causes Proton (waitforexitandrun) to wait for the profile to exit."
+                    )));
+                }
+                if !yes(data, "can_change")
+                    && !yes(data, "can_open_client")
+                    && !yes(data, "running")
+                    && !active
+                {
                     content = content.push(self.paragraph(self.tr(
                         "Beende MSFS und andere laufende Aufgaben, bevor du SayIntentions.AI einrichtest oder öffnest.",
                         "Close MSFS and other running tasks before setting up or opening SayIntentions.AI.",
@@ -1124,6 +1142,15 @@ impl App {
                                 "SayIntentions.AI öffnen",
                                 SayIntentions("open-client"),
                             ));
+                        if !yes(data, "startup")
+                            && yes(data, "settings_found")
+                            && yes(data, "can_change")
+                        {
+                            content = content.push(self.action(
+                                "SayIntentions.AI mit MSFS starten",
+                                SayIntentions("startup-enable"),
+                            ));
+                        }
                     } else {
                         content = content.push(self.addon_action(
                             "SayIntentions-Update-Hub öffnen",
@@ -1144,6 +1171,20 @@ impl App {
                     ),
                 ]
                 .spacing(14);
+                if client_installed {
+                    manage = manage.push(self.action(
+                        if yes(data, "startup") {
+                            "SayIntentions-Autostart ausschalten"
+                        } else {
+                            "SayIntentions.AI mit MSFS starten"
+                        },
+                        SayIntentions(if yes(data, "startup") {
+                            "startup-disable"
+                        } else {
+                            "startup-enable"
+                        }),
+                    ));
+                }
                 if hub_installed && client_installed {
                     manage = manage.push(
                         self.action("SayIntentions-Update-Hub öffnen", SayIntentions("open")),

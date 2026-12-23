@@ -1,5 +1,28 @@
 # Changes and release status
 
+## 0.3.20 — 23 December 2026
+
+- Fix Steam MSFS 2024 hanging at launch when **SayIntentions.AI** is open
+  (Steam launches games through Proton's `waitforexitandrun`, which runs
+  `wineserver -w` and waits indefinitely if another process is already active
+  in the same prefix):
+  - Add **`exe.xml` auto-start** (`Start SayIntentions.AI with MSFS` /
+    `Disable SayIntentions auto-start`) following the same mechanism as GSX,
+    Navigraph Simlink, MobiFlight, and Fenix so MSFS launches SayIntentions.AI
+    directly inside the active Steam/Xbox Proton session. Also applies a
+    per-executable WebView2 registry policy for `SayIntentionsAI.exe` and
+    `SayIntentionsUpdater3.exe` so MSFS-spawned WebView2 keeps Linux-safe flags
+    without affecting Fenix.
+  - Allow **Open SayIntentions.AI** and **Close SayIntentions.AI** while MSFS
+    is already running: launches `SayIntentionsAI.exe` directly into the active
+    MSFS Proton/Wine session (matching the running `wineserver`'s sync
+    environment variables without acquiring Steam's `pfx.lock`) and stops only
+    SayIntentions processes without touching MSFS.
+  - Cleanly stop the idle prefix `wineserver` when standalone SayIntentions.AI
+    closes, remove the racy post-spawn `profile.stop(&[])` call, and fail early
+    with an actionable explanation if Steam launch is triggered from Flightdeck
+    while SayIntentions.AI is still open.
+
 ## 0.3.19 — 19 December 2026
 
 - Fix false "insufficient disk space" failures and slow full-prefix copies when

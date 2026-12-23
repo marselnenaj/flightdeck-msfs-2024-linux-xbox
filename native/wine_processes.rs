@@ -334,6 +334,100 @@ pub fn terminate_named(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
     )
 }
 
+/// Stop only the named companion processes while leaving the simulator and
+/// wineserver untouched (for closing add-ons during an active flight).
+pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Result<()> {
+    require(
+        !names
+            .iter()
+            .any(|name| GAMES.contains(name) || INFRASTRUCTURE.contains(name)),
+        "Ungültige Prozessauswahl für den laufenden Betrieb.",
+    )?;
+    let mut processes = Processes::new(prefix)?;
+    if !processes.any(Some(names)) {
+        return Ok(());
+    }
+    for handle in processes.handles.values() {
+        if names.contains(&handle.name.as_str()) && alive(&handle.fd) {
+            let _ = pidfd_send_signal(&handle.fd, Signal::TERM);
+        }
+    }
+    let deadline = Instant::now() + timeout;
+    while processes.any(Some(names)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        processes.collect()?;
+    }
+    if processes.any(Some(names)) {
+        for handle in processes.handles.values() {
+            if names.contains(&handle.name.as_str()) && alive(&handle.fd) {
+                let _ = pidfd_send_signal(&handle.fd, Signal::KILL);
+            }
+        }
+        let kill_deadline = Instant::now() + Duration::from_secs(2);
+        while processes.any(Some(names)) && Instant::now() < kill_deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            processes.collect()?;
+        }
+    }
+    require(
+        !processes.any(Some(names)),
+        "Das Begleitprogramm läuft noch. Bitte direkt schließen.",
+    )
+}
+
+/// Extract synchronization environment variables from an active wineserver or
+/// simulator process in `prefix` so companion apps launched into the live
+/// session use the exact same Wine/Proton sync backend.
+pub fn session_sync_env(prefix: &Path) -> BTreeMap<String, String> {
+    const SYNC_KEYS: &[&str] = &[
+        "WINEFSYNC",
+        "WINEESYNC",
+        "PROTON_NO_NTSYNC",
+        "WINE_DISABLE_FAST_SYNC",
+        "PROTON_USE_NTSYNC",
+    ];
+    let Ok(processes) = Processes::new(prefix) else {
+        return BTreeMap::new();
+    };
+    let pid = processes
+        .handles
+        .iter()
+        .find(|(_, handle)| alive(&handle.fd) && handle.name == "wineserver")
+        .or_else(|| {
+            processes
+                .handles
+                .iter()
+                .find(|(_, handle)| alive(&handle.fd) && GAMES.contains(&handle.name.as_str()))
+        })
+        .map(|(pid, _)| *pid);
+    let Some(pid) = pid else {
+        return BTreeMap::new();
+    };
+    let Ok(raw) = files::read_public(
+        &PathBuf::from(format!("/proc/{pid}/environ")),
+        2 * 1024 * 1024,
+    ) else {
+        return BTreeMap::new();
+    };
+    parse_sync_environ(&raw, SYNC_KEYS)
+}
+
+pub(crate) fn parse_sync_environ(raw: &[u8], keys: &[&str]) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for entry in raw.split(|b| *b == 0) {
+        let Ok(text) = std::str::from_utf8(entry) else {
+            continue;
+        };
+        let Some((key, value)) = text.split_once('=') else {
+            continue;
+        };
+        if keys.contains(&key) {
+            found.insert(key.to_owned(), value.to_owned());
+        }
+    }
+    found
+}
+
 /// A cached runner may be used with a prefix outside this runtime. Do not
 /// reclaim it merely because the runtime's current prefix is idle.
 pub(crate) fn path_in_use(path: &Path) -> Result<bool> {

@@ -240,6 +240,7 @@ impl Profile {
             crate::navigraph::STARTUP,
             crate::gsx::STARTUP,
             crate::mobiflight::STARTUP,
+            crate::sayintentions::STARTUP,
         ] {
             let path = self.root.join(marker);
             if !files::exists(&path) {

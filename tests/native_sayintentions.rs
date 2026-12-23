@@ -150,3 +150,62 @@ fn recover_restores_heavy_sim_packages_from_interrupted_commit() {
         65_536
     );
 }
+
+#[test]
+fn startup_document_preserves_other_addons_and_toggles_sayintentions() {
+    let existing = br#"<?xml version="1.0" encoding="utf-8"?>
+<SimBase.Document Type="Launch" version="1,0">
+  <Descr>Launch</Descr>
+  <Filename>exe.xml</Filename>
+  <Disabled>False</Disabled>
+  <Launch.Addon>
+    <Name>FenixA320</Name>
+    <Disabled>False</Disabled>
+    <Path>C:\Program Files\FenixSim A320\deps\FenixBootstrapper.exe</Path>
+  </Launch.Addon>
+</SimBase.Document>
+"#;
+    let exe = r"C:\Program Files\SayIntentions.AI\SayIntentionsAI.exe";
+    let enabled = sayintentions::startup_document(Some(existing), exe, true).unwrap();
+    let enabled_text = String::from_utf8(enabled.clone()).unwrap();
+    assert!(enabled_text.contains("FenixA320"));
+    assert!(enabled_text.contains("SayIntentions.AI"));
+    assert!(enabled_text.contains(exe));
+    assert!(enabled_text.contains("<Disabled>False</Disabled>"));
+
+    // Updating again must not duplicate the entry.
+    let updated = sayintentions::startup_document(Some(&enabled), exe, true).unwrap();
+    let updated_text = String::from_utf8(updated.clone()).unwrap();
+    assert_eq!(updated_text.matches("SayIntentionsAI.exe").count(), 1);
+
+    // Disabling keeps Fenix untouched and marks SayIntentions Disabled=True.
+    let disabled = sayintentions::startup_document(Some(&updated), exe, false).unwrap();
+    let disabled_text = String::from_utf8(disabled).unwrap();
+    assert!(disabled_text.contains("FenixA320"));
+    assert!(disabled_text.contains("<Disabled>True</Disabled>"));
+
+    // Reject arbitrary non-SayIntentions executable paths.
+    assert!(sayintentions::startup_document(None, r"C:\Windows\System32\cmd.exe", true).is_err());
+    assert!(sayintentions::startup_document(None, "/usr/bin/sh", true).is_err());
+}
+
+#[test]
+fn stop_named_live_rejects_game_and_infrastructure_processes() {
+    let temp = tempfile::tempdir().unwrap();
+    assert!(
+        wine_processes::stop_named_live(
+            temp.path(),
+            &["flightsimulator2024.exe"],
+            std::time::Duration::from_secs(1)
+        )
+        .is_err()
+    );
+    assert!(
+        wine_processes::stop_named_live(
+            temp.path(),
+            &["wineserver"],
+            std::time::Duration::from_secs(1)
+        )
+        .is_err()
+    );
+}

@@ -735,6 +735,13 @@ impl App {
                 let data = self.data("sayintentions");
                 let enabled = self.fresh("sayintentions") && s(data, "runtime_path") == root;
                 let change = enabled && safe_idle && yes(data, "can_change");
+                let open_client = enabled
+                    && !self.pending
+                    && !self.reserved()
+                    && !self.automatic_busy()
+                    && data["state"] == "available"
+                    && yes(data, "client_installed")
+                    && (yes(data, "can_open_client") || (safe_idle && yes(data, "can_change")));
                 body = json!({"runtime_path":root});
                 if let Some(token) = data["profile_token"].as_str() {
                     body["profile_token"] = json!(token);
@@ -754,9 +761,18 @@ impl App {
                         "sayintentions/open",
                         change && data["state"] == "available" && yes(data, "hub_installed"),
                     ),
-                    "open-client" => (
-                        "sayintentions/open-client",
-                        change && data["state"] == "available" && yes(data, "client_installed"),
+                    "open-client" => ("sayintentions/open-client", open_client),
+                    "startup-enable" => (
+                        "sayintentions/startup-enable",
+                        change
+                            && data["state"] == "available"
+                            && yes(data, "client_installed")
+                            && yes(data, "settings_found")
+                            && !yes(data, "startup"),
+                    ),
+                    "startup-disable" => (
+                        "sayintentions/startup-disable",
+                        change && data["state"] == "available" && yes(data, "startup"),
                     ),
                     "recover" => ("sayintentions/recover", change && yes(data, "can_recover")),
                     "stop" => ("sayintentions/stop", enabled && yes(data, "can_stop")),
