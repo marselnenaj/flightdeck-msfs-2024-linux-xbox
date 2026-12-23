@@ -11,7 +11,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Read,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 pub const LAUNCH_FILES: [&str; 2] = ["launch-msfs.sh", "xodus-wine-launch"];
@@ -67,9 +66,7 @@ pub fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     if !parent.exists() {
         files::private_dir(parent)?;
     }
-    files::atomic(path, bytes)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
+    files::atomic_mode(path, bytes, mode)
 }
 fn map(value: &Value) -> Result<BTreeMap<String, String>> {
     let m: BTreeMap<String, String> = serde_json::from_value(value.clone())?;

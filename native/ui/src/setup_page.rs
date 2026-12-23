@@ -189,6 +189,15 @@ impl App {
                 ],
             ));
             if mode == "prepare" {
+                let reason = s(self.data("setup"), "prepare_unavailable_reason");
+                if !reason.is_empty() {
+                    form = form.push(label(
+                        reason.to_string(),
+                        14.0,
+                        Weight::Semibold,
+                        iced::color!(0xf2cb78),
+                    ));
+                }
                 for (field, title) in [
                     ("artifacts_path", "Gebautes Komponentenverzeichnis"),
                     ("game_path", "MSFS-Spielordner"),
@@ -199,7 +208,22 @@ impl App {
                     form = form.push(self.input(title, field, "/…", Some(Pick(field))));
                 }
             } else {
+                let reason = s(self.data("setup"), "install_unavailable_reason");
+                if !reason.is_empty() {
+                    form = form.push(label(
+                        reason.to_string(),
+                        14.0,
+                        Weight::Semibold,
+                        iced::color!(0xf2cb78),
+                    ));
+                }
                 form = form.push(self.paragraph(self.t("Flightdeck bereitet die nötigen Komponenten automatisch vor. Dein Spiel wird erst nach der Anmeldung heruntergeladen.").to_string()));
+            }
+            if self.data("setup")["directory_picker"] == false {
+                form = form.push(self.paragraph(self.tr(
+                    "Kein grafischer Ordnerdialog verfügbar (zenity/kdialog). Du kannst Pfade direkt eingeben.",
+                    "No graphical folder dialog is available (zenity/kdialog). You can enter paths directly.",
+                )));
             }
             form = form.push(self.region_picker())
                 .push(self.paragraph(self.t("Wähle die Region deines Microsoft-Kontos.").to_string()))
@@ -255,14 +279,18 @@ impl App {
                 actions.push((title, SetupControl(op)));
             }
         }
-        form = form.push(self.job("setup")).push(self.actions(&actions));
-        if self.data("setup")["job"]["state"] == "failed" {
+        let is_update_job = self.data("setup")["job"]["mode"] == "update";
+        if !is_update_job {
+            form = form.push(self.job("setup"));
+        }
+        form = form.push(self.actions(&actions));
+        if !is_update_job && self.data("setup")["job"]["state"] == "failed" {
             form = form.push(self.help_link(
                 "Hilfe zu den Linux-Voraussetzungen öffnen",
                 HelpLink::Install,
             ));
         }
-        if self.data("setup")["job"]["state"] == "complete" {
+        if !is_update_job && self.data("setup")["job"]["state"] == "complete" {
             form = form.push(self.link(self.t("Zur Übersicht"), Page::Overview));
         }
         form = form.push(self.paragraph(format!(
@@ -302,6 +330,63 @@ impl App {
         }
         let busy = model::active(&self.data("setup")["job"])
             && self.data("setup")["job"]["mode"] != "update";
+        let blocker: Option<(&str, Option<(&str, Page)>)> = if !self.stopped() {
+            Some((
+                self.tr(
+                    "MSFS läuft gerade. Beende den Simulator, um Installationseinstellungen zu ändern.",
+                    "MSFS is currently running. Close the simulator to change installation settings.",
+                ),
+                None,
+            ))
+        } else if s(&status["cloud"], "state") == "attention" {
+            Some((
+                self.tr(
+                    "Für deine Spielstände steht eine Aktion aus. Öffne „Spielstände“, bevor du Änderungen vornimmst.",
+                    "A cloud-save notice needs your attention. Open Saves before making changes.",
+                ),
+                Some((self.tr("Spielstände öffnen", "Open Saves"), Page::Saves)),
+            ))
+        } else if ["syncing", "playing"].contains(&s(&status["cloud"], "state")) {
+            Some((
+                self.tr(
+                    "Die Spielstand-Synchronisierung läuft gerade. Änderungen werden danach freigegeben.",
+                    "Cloud save synchronization is in progress. Changes will become available once it finishes.",
+                ),
+                None,
+            ))
+        } else if self.reserved() && !busy {
+            Some((
+                self.tr(
+                    "Es läuft bereits ein anderer Vorgang. Änderungen werden danach freigegeben.",
+                    "Another operation is already running. Changes will become available once it finishes.",
+                ),
+                None,
+            ))
+        } else {
+            None
+        };
+        if let Some((reason, target)) = blocker {
+            let mut banner = column![label(
+                reason.to_string(),
+                14.0,
+                Weight::Semibold,
+                iced::color!(0xf2cb78)
+            )]
+            .spacing(10);
+            if let Some((link_label, target_page)) = target {
+                banner = banner.push(self.control(
+                    link_label,
+                    Some(Message::Navigate(target_page)),
+                    false,
+                ));
+            }
+            page = page.push(
+                container(banner)
+                    .padding(16)
+                    .width(Length::Fill)
+                    .style(card_style),
+            );
+        }
         if yes(&status["runtime"], "configured") && !busy {
             if yes(&status["graphics"], "available") {
                 page = page.push(self.disclosure(Disclosure::Graphics,"NVIDIA-Grafik",s(&status["graphics"],"label"),column![
@@ -310,21 +395,41 @@ impl App {
                     self.paragraph(self.t("Gilt für den ausgewählten Simulator ab dem nächsten Spielstart. Jederzeit umstellbar.").to_string())].spacing(14)));
             }
             if yes(&status["vr"], "available") {
-                page = page.push(self.disclosure(Disclosure::Vr,"Virtual Reality",s(&status["vr"],"message"),column![
+                let mut vr_content = column![
                     self.paragraph(self.t("Verbinde dein Headset mit WiVRn, SteamVR oder Monado. Flightdeck verbindet den Simulator mit deinem VR-System.").to_string()),
                     self.options("VR-System","vr",&[("off","Aus (Monitor)"),("auto","Aktives VR-System automatisch verwenden"),("wivrn","WiVRn (Quest / Pico)"),("steamvr","SteamVR"),("monado","Monado")]),
                     self.actions(&[("VR-Modus speichern",VrSave),("Headset prüfen",VrCheck)]),
-                    self.paragraph(s(&status["vr"],"message")),self.paragraph(s(&status["vr"],"error")),self.paragraph(s(&status["vr"]["check"],"message")),
-                    self.paragraph(self.t("Starte danach MSFS und wechsle im Simulator in den VR-Modus (standardmäßig Strg+Tab). Verbinde das Headset vor jedem Spielstart.").to_string())].spacing(14)));
+                ].spacing(14);
+                if self.forms.get("vr") == "off" {
+                    vr_content = vr_content.push(self.paragraph(self.tr(
+                        "Wähle zuerst ein VR-System, um das Headset zu prüfen.",
+                        "Select a VR system first to check your headset.",
+                    )));
+                }
+                vr_content = vr_content
+                    .push(self.paragraph(s(&status["vr"], "message")))
+                    .push(self.paragraph(s(&status["vr"], "error")))
+                    .push(self.paragraph(s(&status["vr"]["check"], "message")))
+                    .push(self.paragraph(self.t("Starte danach MSFS und wechsle im Simulator in den VR-Modus (standardmäßig Strg+Tab). Verbinde das Headset vor jedem Spielstart.").to_string()));
+                page = page.push(self.disclosure(
+                    Disclosure::Vr,
+                    "Virtual Reality",
+                    s(&status["vr"], "message"),
+                    vr_content,
+                ));
             }
             page = page.push(self.proton_card()).push(self.maintenance_card());
         }
         let mut steps = iced::widget::Row::new();
         let job = &self.data("setup")["job"];
-        let active = match s(job, "state") {
-            "checking" => 2,
-            "ready" | "installing" | "complete" => 3,
-            _ => 1,
+        let active = if job["mode"] == "update" {
+            1
+        } else {
+            match s(job, "state") {
+                "checking" => 2,
+                "ready" | "installing" | "complete" => 3,
+                _ => 1,
+            }
         };
         for (index, title) in [
             "Installation wählen",
@@ -486,9 +591,31 @@ impl App {
                 Maintenance("restore"),
             ));
         }
-        let mut content=column![self.paragraph(self.t("Bei Startproblemen kannst du die Spielumgebung zurücksetzen. Vor jeder Änderung zeigt Flightdeck eine Vorschau.").to_string()),self.actions(&controls),
-            self.disclosure(Disclosure::Removal,"Spiel deinstallieren","",column![self.flag("Einstellungen und lokale Spielstände sichern","keep_data"),self.flag("Basisspiel und frühere Spielversionen löschen","delete_packages"),self.action("Deinstallation prüfen",Maintenance("uninstall"))].spacing(14)),
-            self.job("maintenance")].spacing(14);
+        let mut removal = column![
+            self.flag("Einstellungen und lokale Spielstände sichern", "keep_data"),
+            self.flag(
+                "Basisspiel und frühere Spielversionen löschen",
+                "delete_packages"
+            ),
+        ]
+        .spacing(14);
+        if !self.forms.flag("delete_packages") {
+            removal = removal.push(self.paragraph(self.tr(
+                "Solange die Spieldateien behalten werden, bleiben lokale Daten automatisch erhalten.",
+                "While game files are kept, local data is automatically preserved.",
+            )));
+        }
+        removal = removal.push(self.action("Deinstallation prüfen", Maintenance("uninstall")));
+        let mut content = column![
+            self.paragraph(
+                self.t("Bei Startproblemen kannst du die Spielumgebung zurücksetzen. Vor jeder Änderung zeigt Flightdeck eine Vorschau.")
+                    .to_string()
+            ),
+            self.actions(&controls),
+            self.disclosure(Disclosure::Removal, "Spiel deinstallieren", "", removal),
+            self.job("maintenance")
+        ]
+        .spacing(14);
         if job["state"] == "ready" {
             content = content
                 .push(self.heading(self.t("Vorschau")))

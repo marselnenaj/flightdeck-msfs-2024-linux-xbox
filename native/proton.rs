@@ -996,6 +996,10 @@ pub fn start(app: &Arc<Launcher>, data: &Value) -> Result<Value> {
         "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
     )?;
     require(
+        crate::sayintentions::complete(&root),
+        "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
+    require(
         Path::new(string(data, "runtime_path")?) == root,
         "Die ausgewählte Installation hat sich geändert. Bitte erneut auswählen.",
     )?;

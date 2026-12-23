@@ -448,17 +448,18 @@ fn prepare_with_probe(
     bytes.extend(registry.encode_utf16().flat_map(u16::to_le_bytes));
     crate::transaction::interrupted(cancel)?;
     process::private_write(&reg, &bytes)?;
+    let prefix = root.join("local/msfs-prefix");
+    let mut reg_env = env.clone();
+    reg_env.insert("WINEPREFIX".into(), prefix.to_string_lossy().into_owned());
+    reg_env.insert("WINEDEBUG".into(), "-all".into());
+    reg_env.remove("WINE_DLL_FILE_MAP");
+    crate::wine::apply_sync(&mut reg_env);
     let outcome = process::run(
         Command::new(runtime::wine(&root.join("runner")))
             .args(["regedit", "/S"])
             .arg(&reg)
             .env_clear()
-            .envs(&env)
-            .env("WINEPREFIX", root.join("local/msfs-prefix"))
-            .env("WINEDEBUG", "-all")
-            .env("WINEESYNC", "0")
-            .env("WINEFSYNC", "0")
-            .env_remove("WINE_DLL_FILE_MAP")
+            .envs(&reg_env)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -466,6 +467,7 @@ fn prepare_with_probe(
         cancel,
     );
     let _ = std::fs::remove_file(reg);
+    let _ = crate::wine_processes::stop_prefix(&prefix, &root.join("runner"), &[]);
     crate::transaction::interrupted(cancel)?;
     require(
         outcome.is_ok_and(|s| s.success()),

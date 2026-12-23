@@ -710,12 +710,8 @@ pub fn device_access() -> Value {
     json!({"state":state,"devices":devices,"udev_rule":WINWING_UDEV_RULE,"possible_input_remapper_grab":possible_grab,"verified_in_simulator":false})
 }
 pub fn snapshot(app: &Launcher) -> Value {
-    let selected = Profile::selected(app);
-    let context = Launcher::context(&app.lock());
-    let (busy, playing, closing, job) = selected
-        .as_ref()
-        .map(|p| addon_apps::job(app, "mobiflight", p))
-        .unwrap_or((false, false, false, Value::Null));
+    let (selected, context, (busy, playing, closing, job)) =
+        addon_apps::snapshot_context(app, "mobiflight");
     let mut value = json!({"state":"unavailable","runtime_path":context,"installed":false,"hid_fix":"missing","payload_available":hidsharp_patch::payload().is_ok(),"wasm_installed":false,"wasm_events_ready":false,"settings_found":false,"startup":false,"running":false,"idle":false,"can_change":false,"can_stop":false,"busy":busy||playing,"job":job,"message":"","device_access":device_access(),"verified_in_simulator":false});
     let result = (|| -> Result<()> {
         let profile = selected?;
@@ -735,7 +731,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             .unwrap_or("missing");
         let processes = wine_processes::Processes::new(&profile.prefix)?;
         let running = processes.any(Some(PROCESSES));
-        let idle = wine_processes::idle(&profile.prefix).is_ok();
+        let idle = !processes.any(None);
         let (wasm, events) = wasm_state(&profile);
         value["state"] = json!("available");
         let spec = lock()?;

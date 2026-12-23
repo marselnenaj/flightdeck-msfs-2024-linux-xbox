@@ -54,6 +54,7 @@ pub fn localize(value: &mut Value, locale: &str) {
                     "detail",
                     "message",
                     "error",
+                    "startup_error",
                     "prepare_unavailable_reason",
                     "install_unavailable_reason",
                     "unavailable_reason",

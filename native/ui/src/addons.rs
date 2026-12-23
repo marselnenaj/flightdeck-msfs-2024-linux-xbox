@@ -630,10 +630,17 @@ impl App {
             }
             let mut manage = column![].spacing(14);
             if yes(data, "prepared") {
-                manage = manage.push(self.paragraph(self.tr(
-                    "Die Engine-Reparatur lädt geprüfte FSDT-Laufzeitdateien. GSX-Produktdateien und eine gültige Lizenz werden weiterhin benötigt.",
-                    "Engine repair downloads verified FSDT runtime files. GSX product files and a valid license are still required.",
-                ))).push(self.addon_action(self.tr("GSX-Engine reparieren", "Repair GSX engine"), Gsx("repair-engine")));
+                if yes(data, "can_repair_engine") {
+                    manage = manage.push(self.paragraph(self.tr(
+                        "Die Engine-Reparatur lädt geprüfte FSDT-Laufzeitdateien. GSX-Produktdateien und eine gültige Lizenz werden weiterhin benötigt.",
+                        "Engine repair downloads verified FSDT runtime files. GSX product files and a valid license are still required.",
+                    ))).push(self.control(
+                        self.tr("GSX-Engine reparieren", "Repair GSX engine"),
+                        self.request(&Gsx("repair-engine"))
+                            .map(|_| Message::Action(Gsx("repair-engine"))),
+                        false,
+                    ));
+                }
                 if progress.ready || active || (progress.next == 3 && yes(data, "startup_found")) {
                     manage = manage.push(self.action("FSDT-Installer öffnen", Gsx("open")));
                 }
@@ -704,6 +711,19 @@ impl App {
                     ),
                     (self.tr("Autostart", "Auto-start"), yes(data, "startup")),
                 ]));
+                if !yes(data, "payload_available") {
+                    content = content.push(self.paragraph(self.tr(
+                        "Das MobiFlight-HID-Paket ist in diesem Flightdeck-Build nicht enthalten.",
+                        "The MobiFlight HID package is not bundled in this Flightdeck build.",
+                    )));
+                }
+                if !yes(data, "can_change") && !yes(data, "running") && !model::active(&data["job"])
+                {
+                    content = content.push(self.paragraph(self.tr(
+                        "Beende MSFS und andere laufende Aufgaben, bevor du MobiFlight änderst oder öffnest.",
+                        "Close MSFS and other running tasks before modifying or opening MobiFlight.",
+                    )));
+                }
                 if yes(data, "can_stop") {
                     content = content.push(self.addon_action(
                         self.tr("MobiFlight schließen", "Close MobiFlight"),
@@ -746,38 +766,53 @@ impl App {
                     "Close MSFS and companion apps before making changes. Custom profiles and events are retained; unknown DLL versions are left unchanged.",
                 ))].spacing(14);
                 if installed {
-                    manage = manage.push(self.addon_action(
-                        if module_ready {
-                            self.tr(
-                                "MobiFlight vorbereiten / reparieren",
-                                "Prepare / repair MobiFlight",
-                            )
-                        } else {
-                            self.tr("MobiFlight öffnen", "Open MobiFlight")
-                        },
-                        Mobiflight(if module_ready { "prepare" } else { "open" }),
-                    ));
-                    manage = manage.push(self.addon_action(
-                        if yes(data, "startup") {
-                            self.tr(
-                                "MobiFlight-Autostart ausschalten",
-                                "Disable MobiFlight auto-start",
-                            )
-                        } else {
-                            self.tr("MobiFlight mit MSFS starten", "Start MobiFlight with MSFS")
-                        },
-                        Mobiflight(if yes(data, "startup") {
-                            "startup-disable"
-                        } else {
-                            "startup-enable"
-                        }),
-                    ));
+                    let secondary_action =
+                        Mobiflight(if module_ready { "prepare" } else { "open" });
+                    manage = manage.push(
+                        self.control(
+                            if module_ready {
+                                self.tr(
+                                    "MobiFlight vorbereiten / reparieren",
+                                    "Prepare / repair MobiFlight",
+                                )
+                            } else {
+                                self.tr("MobiFlight öffnen", "Open MobiFlight")
+                            },
+                            self.request(&secondary_action)
+                                .map(|_| Message::Action(secondary_action)),
+                            false,
+                        ),
+                    );
+                    let startup_action = Mobiflight(if yes(data, "startup") {
+                        "startup-disable"
+                    } else {
+                        "startup-enable"
+                    });
+                    manage = manage.push(
+                        self.control(
+                            if yes(data, "startup") {
+                                self.tr(
+                                    "MobiFlight-Autostart ausschalten",
+                                    "Disable MobiFlight auto-start",
+                                )
+                            } else {
+                                self.tr("MobiFlight mit MSFS starten", "Start MobiFlight with MSFS")
+                            },
+                            self.request(&startup_action)
+                                .map(|_| Message::Action(startup_action)),
+                            false,
+                        ),
+                    );
                 }
                 if data["winebus"]["state"] == "required" {
-                    manage = manage.push(self.addon_action(
-                        self.tr("WinWing-HID einrichten", "Configure WinWing HID"),
-                        Mobiflight("configure-hid"),
-                    ));
+                    manage = manage.push(
+                        self.control(
+                            self.tr("WinWing-HID einrichten", "Configure WinWing HID"),
+                            self.request(&Mobiflight("configure-hid"))
+                                .map(|_| Message::Action(Mobiflight("configure-hid"))),
+                            false,
+                        ),
+                    );
                 }
                 manage = manage.push(self.job("mobiflight")).push(self.help_link(
                     self.tr("MobiFlight- & Geräteanleitung", "MobiFlight & device guide"),
@@ -1150,6 +1185,11 @@ impl App {
                                 "SayIntentions.AI mit MSFS starten",
                                 SayIntentions("startup-enable"),
                             ));
+                        } else if !yes(data, "settings_found") {
+                            content = content.push(self.paragraph(self.tr(
+                                "Starte MSFS einmal, damit der Einstellungsordner mit exe.xml für den Autostart gefunden wird.",
+                                "Start MSFS once so the settings folder with exe.xml can be found for auto-start.",
+                            )));
                         }
                     } else {
                         content = content.push(self.addon_action(
@@ -1299,10 +1339,57 @@ impl App {
         self.card("Community-Ordner", inventory)
     }
     pub(crate) fn mods_page(&self) -> Element<'_, Message> {
-        column![self.heading(self.t("Deine Add-ons").to_string()),
-            self.paragraph(self.t("Öffne die Einrichtung eines Add-ons oder verwalte unten deinen Community-Ordner.").to_string()),
-            self.fenix_card(),self.gsx_card(),self.navigraph_card(),self.orbx_card(),self.mobiflight_card(),self.sayintentions_card(),self.community_card(),
-            self.paragraph(self.tr("Fenix und GSX vollständig deinstallieren: Öffne den jeweiligen offiziellen Installer oben. Das Entfernen eines Community-Eintrags entfernt keine Windows-Begleitprogramme.","To fully uninstall Fenix or GSX, open its official installer above. Removing a Community entry does not uninstall Windows companion applications.")),
-            self.paragraph(self.t("Diese Liste zeigt Dateien im Community-Ordner. Sie bestätigt weder eine Lizenz noch die Kompatibilität eines Add-ons mit MSFS oder Linux.").to_string())].spacing(16).into()
+        let mut page = column![
+            self.heading(self.t("Deine Add-ons").to_string()),
+            self.paragraph(
+                self.t("Öffne die Einrichtung eines Add-ons oder verwalte unten deinen Community-Ordner.")
+                    .to_string()
+            ),
+        ]
+        .spacing(16);
+        if s(&self.status()["cloud"], "state") == "attention" {
+            page = page.push(
+                container(
+                    column![
+                        label(
+                            self.tr(
+                                "Für deine Spielstände steht eine Aktion aus. Öffne „Spielstände“, bevor du Add-ons einrichtest oder änderst.",
+                                "A cloud-save notice needs your attention. Open Saves before setting up or changing add-ons.",
+                            ),
+                            14.0,
+                            Weight::Semibold,
+                            iced::color!(0xf2cb78)
+                        ),
+                        self.control(
+                            self.tr("Spielstände öffnen", "Open Saves"),
+                            Some(Message::Navigate(Page::Saves)),
+                            false
+                        )
+                    ]
+                    .spacing(10),
+                )
+                .padding(16)
+                .width(Length::Fill)
+                .style(card_style),
+            );
+        }
+        page.push(self.fenix_card())
+            .push(self.gsx_card())
+            .push(self.navigraph_card())
+            .push(self.orbx_card())
+            .push(self.mobiflight_card())
+            .push(self.sayintentions_card())
+            .push(self.community_card())
+            .push(self.paragraph(self.tr(
+                "Fenix und GSX vollständig deinstallieren: Öffne den jeweiligen offiziellen Installer oben. Das Entfernen eines Community-Eintrags entfernt keine Windows-Begleitprogramme.",
+                "To fully uninstall Fenix or GSX, open its official installer above. Removing a Community entry does not uninstall Windows companion applications.",
+            )))
+            .push(
+                self.paragraph(
+                    self.t("Diese Liste zeigt Dateien im Community-Ordner. Sie bestätigt weder eine Lizenz noch die Kompatibilität eines Add-ons mit MSFS oder Linux.")
+                        .to_string(),
+                ),
+            )
+            .into()
     }
 }

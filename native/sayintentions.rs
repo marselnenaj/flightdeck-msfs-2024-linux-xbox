@@ -592,6 +592,7 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     files::atomic_json(&root.join(MARKER), &state)?;
     ctx.progress("Das Windows-Profil wird für die SayIntentions-Einrichtung kopiert …");
     tx::copy_tree_excluding(&prefix, &staged, excluded, &ctx.cancel)?;
+    let staged_id = crate::owned_tree::identity(&staged)?;
     tx::relocate_prefix_links_excluding(&prefix, &staged, &heavy, &ctx.cancel)?;
     files::directory(&staged.join("dosdevices"), false)?;
     let drive = staged.join("dosdevices/c:");
@@ -701,14 +702,13 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
         Ok(())
     })();
     if let Err(error) = result {
-        let _ = wine.stop();
-        if !tx::has_heavy_paths(&staged, excluded) {
-            let _ = fs::remove_dir_all(&staged);
-        }
-        if state["prior"].is_null() {
-            let _ = fs::remove_file(root.join(MARKER));
-        } else {
-            let _ = files::atomic_json(&root.join(MARKER), &state["prior"]);
+        if wine.stop().is_ok() && !tx::has_heavy_paths(&staged, excluded) {
+            let _ = crate::owned_tree::remove(&staged, staged_id);
+            if state["prior"].is_null() {
+                let _ = fs::remove_file(root.join(MARKER));
+            } else {
+                let _ = files::atomic_json(&root.join(MARKER), &state["prior"]);
+            }
         }
         return Err(error);
     }
@@ -735,6 +735,9 @@ fn prepare_for(ctx: &Context, profile: &Profile, custom_installer: Option<&Path>
     tx::publish(&staged, &prefix)?;
     profile.rebind_startups(state["original_prefix_id"].clone())?;
     state["state"] = json!("ready");
+    if let Some(obj) = state.as_object_mut() {
+        obj.remove("prior");
+    }
     files::atomic_json(&root.join(MARKER), &state)
 }
 
@@ -758,14 +761,46 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
     let id = string(&state, "id")?;
     let staged = slot(profile, "stage", id)?;
     let backup = slot(profile, "before", id)?;
-    let after = slot(profile, "after", id)?;
+    let after = slot(profile, "after", &uuid::Uuid::new_v4().simple().to_string())?;
     if files::exists(prefix) {
         wine_processes::idle(prefix)?;
     }
     if files::exists(&staged) {
-        let _ = wine_processes::stop_prefix(&staged, &profile.runner()?, PROCESSES);
+        files::directory(&staged, false)?;
+        require(
+            !prefix.exists() || fenix::identity(&staged)? != fenix::identity(prefix)?,
+            "Die SayIntentions-Zwischenablage ist ungültig.",
+        )?;
+        let runner = if profile.item.is_some() {
+            PathBuf::from(string(&state, "runner")?).canonicalize()?
+        } else {
+            profile.runner()?
+        };
+        wine_processes::stop_prefix(&staged, &runner, PROCESSES)?;
     }
-    ctx.progress("Das vorherige Windows-Profil wird wiederhergestellt …");
+    if files::exists(&backup) {
+        files::directory(&backup, false)?;
+        require(
+            fenix::identity(&backup)? == state["original_prefix_id"],
+            "Die SayIntentions-Sicherung hat sich geändert; Wiederherstellung abgebrochen.",
+        )?;
+        if files::exists(prefix) {
+            files::directory(prefix, false)?;
+            require(
+                fenix::identity(prefix)? == state["staged_prefix_id"],
+                "Die SayIntentions-Sicherung hat sich geändert; Wiederherstellung abgebrochen.",
+            )?;
+        }
+    } else {
+        require(
+            fenix::identity(prefix)? == state["original_prefix_id"],
+            "Die SayIntentions-Sicherung hat sich geändert; Wiederherstellung abgebrochen.",
+        )?;
+    }
+    ctx.begin_commit(
+        "publish_runtime",
+        "Das vorherige Windows-Profil wird wiederhergestellt …",
+    )?;
     let heavy = tx::decode_heavy_paths(&state["heavy_paths"])?;
     if !heavy.is_empty() {
         tx::recover_heavy_paths(prefix, &staged, &backup, &heavy)?;
@@ -775,19 +810,18 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
             tx::publish(prefix, &after)?;
         }
         tx::publish(&backup, prefix)?;
-        if files::exists(&after) && !tx::has_heavy_paths(&after, &heavy) {
-            let _ = fs::remove_dir_all(&after);
-        }
+        profile.rebind_startups(state["staged_prefix_id"].clone())?;
     }
     if files::exists(&staged) {
         require(
             !tx::has_heavy_paths(&staged, &heavy),
             "Das temporäre Profil enthält noch Simulator-Paketdaten und wurde nicht gelöscht.",
         )?;
-        fs::remove_dir_all(&staged)?;
+        crate::owned_tree::remove(&staged, crate::owned_tree::identity(&staged)?)?;
     }
     if state["prior"].is_null() {
         fs::remove_file(root.join(MARKER))?;
+        files::directory(&root.join("private"), false)?.sync_all()?;
     } else {
         files::atomic_json(&root.join(MARKER), &state["prior"])?;
     }
@@ -840,7 +874,7 @@ fn build_launch_wine<'a>(
     if live_session {
         // Match the active simulator's wineserver sync mode so launching into
         // an already-running Steam/Xbox Proton session never mismatches fsync/ntsync.
-        env.extend(wine_processes::session_sync_env(&profile.prefix));
+        wine.match_live_session();
     }
     wine.set_environment(env);
     Ok(wine)
@@ -898,24 +932,40 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
     let mut cmd = wine.command()?;
     cmd.arg(&target).args(&extra_args).current_dir(&directory);
     let mut child = process::spawn(&mut cmd, None)?;
-    loop {
-        if ctx.cancel.load(Ordering::Acquire) {
-            let _ = profile.stop(PROCESSES);
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Cancelled);
+    let mut quiet = None;
+    let result = (|| {
+        loop {
+            if ctx.pause.load(Ordering::Relaxed) || ctx.cancel.load(Ordering::Relaxed) {
+                profile.stop(PROCESSES)?;
+                process::terminate(&mut child)?;
+                return ctx.interrupted();
+            }
+            let code = child.try_wait()?;
+            let running = wine_processes::Processes::new(&profile.prefix)?.any(Some(PROCESSES));
+            if let Some(code) = code
+                && !running
+            {
+                let since = quiet.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= Duration::from_millis(1500) {
+                    let _ = remove_run_entries(&wine, &profile.prefix);
+                    profile.stop(PROCESSES)?;
+                    return require(
+                        code.success(),
+                        "SayIntentions.AI wurde unerwartet beendet. Details stehen im SayIntentions-Protokoll.",
+                    );
+                }
+            } else {
+                quiet = None;
+            }
+            std::thread::sleep(Duration::from_millis(250));
         }
-        if let Some(status) = child.try_wait()? {
-            let _ = remove_run_entries(&wine, &profile.prefix);
-            let _ = profile.stop(PROCESSES);
-            require(
-                status.success(),
-                "SayIntentions.AI wurde unerwartet beendet. Details stehen im SayIntentions-Protokoll.",
-            )?;
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(250));
+    })();
+    if result.is_err() {
+        let _ = remove_run_entries(&wine, &profile.prefix);
+        let _ = profile.stop(PROCESSES);
+        let _ = process::terminate(&mut child);
     }
+    result
 }
 
 pub fn pick(app: &Arc<Launcher>) -> Result<Value> {
@@ -953,12 +1003,8 @@ pub fn pick(app: &Arc<Launcher>) -> Result<Value> {
 }
 
 pub fn snapshot(app: &Launcher) -> Value {
-    let selected = Profile::selected(app);
-    let context = Launcher::context(&app.lock());
-    let (busy, playing, closing, job) = selected
-        .as_ref()
-        .map(|p| addon_apps::job(app, "sayintentions", p))
-        .unwrap_or((false, false, false, Value::Null));
+    let (selected, context, (busy, playing, closing, job)) =
+        addon_apps::snapshot_context(app, "sayintentions");
     let mut value = json!({
         "state": "unavailable",
         "message": "",
@@ -1038,12 +1084,12 @@ pub fn snapshot(app: &Launcher) -> Value {
                     "Aktiviere den Autostart mit MSFS oder starte zuerst MSFS und öffne SayIntentions.AI danach. Ein vor Steam geöffnetes SayIntentions.AI blockiert sonst Protons Spielstart."
                 });
             }
-            let idle = wine_processes::idle(&prefix).is_ok();
             let processes = if prefix.exists() {
                 Some(wine_processes::Processes::new(&prefix)?)
             } else {
                 None
             };
+            let idle = processes.as_ref().is_none_or(|p| !p.any(None));
             let running = processes.as_ref().is_some_and(|p| p.any(Some(PROCESSES)));
             let game_running = processes
                 .as_ref()
@@ -1090,19 +1136,50 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
         )?;
     }
     if operation == "stop" {
+        require(
+            snapshot(app)["can_stop"] == true,
+            "SayIntentions.AI kann derzeit nicht beendet werden.",
+        )?;
         {
-            let s = app.lock();
+            let mut s = app.lock();
             Launcher::open(&s)?;
+            if s.active.as_ref().is_some_and(|v| v.kind == "sayintentions")
+                && s.jobs.get("sayintentions").is_some_and(|v| {
+                    v["state"] == "running"
+                        && matches!(v["operation"].as_str(), Some("open" | "open-client"))
+                })
+            {
+                if let Some(active) = &s.active {
+                    active.pause.store(true, Ordering::Relaxed);
+                }
+                if let Some(job) = s.jobs.get_mut("sayintentions") {
+                    job["stopping"] = json!(true);
+                    return Ok(json!({"ok":true,"job_id":job["id"]}));
+                }
+            }
+            let game_running = profile.prefix.exists()
+                && wine_processes::Processes::new(&profile.prefix)?
+                    .any(Some(wine_processes::GAMES));
+            if game_running {
+                require(
+                    s.active.is_none(),
+                    "Bitte die laufende Einrichtung zuerst abschließen oder abbrechen.",
+                )?;
+                drop(s);
+                wine_processes::stop_named_live(
+                    &profile.prefix,
+                    PROCESSES,
+                    Duration::from_secs(5),
+                )?;
+                return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
+            }
         }
-        let _ = app.cancel("sayintentions", "");
-        let game_running = profile.prefix.exists()
-            && wine_processes::Processes::new(&profile.prefix)?.any(Some(wine_processes::GAMES));
-        if game_running {
-            wine_processes::stop_named_live(&profile.prefix, PROCESSES, Duration::from_secs(5))?;
-        } else {
+        return app.start_job("sayintentions", "stop", profile.item.is_none(), move |ctx| {
+            profile.current(&ctx.launcher)?;
+            let _locks = profile.lease()?;
             profile.stop(PROCESSES)?;
-        }
-        return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
+            Ok(json!({"state":"complete","message":"SayIntentions.AI wurde geschlossen.","stopping":false}))
+        });
     }
     if operation == "open-client" {
         let game_running = profile.prefix.exists()
@@ -1172,7 +1249,9 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
             }
             _ => unreachable!(),
         };
-        Ok(json!({"state":"complete","message":message}))
+        let context = Launcher::context(&ctx.launcher.lock());
+        ctx.update(json!({"runtime_path":context}));
+        Ok(json!({"state":"complete","message":message,"stopping":false}))
     })
 }
 

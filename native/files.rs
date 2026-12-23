@@ -203,7 +203,7 @@ pub fn beneath(parent: &File, name: &str) -> Result<File> {
     open_at(&folder, parts[parts.len() - 1], false, false)
 }
 
-pub fn atomic_at(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
+pub fn atomic_at_mode(parent: &File, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
     require(
         !name.is_empty() && !name.contains('/') && name != "." && name != "..",
         INVALID,
@@ -217,6 +217,9 @@ pub fn atomic_at(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
             Mode::from_raw_mode(0o600),
         )?);
         file.write_all(bytes)?;
+        if mode != 0o600 {
+            rfs::fchmod(&file, Mode::from_raw_mode(mode))?;
+        }
         file.sync_all()?;
         rfs::renameat(parent, &temporary, parent, name)?;
         parent.sync_all()?;
@@ -225,15 +228,22 @@ pub fn atomic_at(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
     let _ = rfs::unlinkat(parent, &temporary, AtFlags::empty());
     result
 }
-pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn atomic_at(parent: &File, name: &str, bytes: &[u8]) -> Result<()> {
+    atomic_at_mode(parent, name, bytes, 0o600)
+}
+pub fn atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let parent = directory(path.parent().ok_or(Error::Invalid(INVALID))?, false)?;
-    atomic_at(
+    atomic_at_mode(
         &parent,
         path.file_name()
             .and_then(|v| v.to_str())
             .ok_or(Error::Invalid(INVALID))?,
         bytes,
+        mode,
     )
+}
+pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic_mode(path, bytes, 0o600)
 }
 pub fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value)?;

@@ -114,6 +114,8 @@ fn recover_restores_heavy_sim_packages_from_interrupted_commit() {
             "format": 1,
             "id": id,
             "state": "committing",
+            "original_prefix_id": flightdeck::fenix::identity(&prefix).unwrap(),
+            "staged_prefix_id": flightdeck::fenix::identity(&staged).unwrap(),
             "heavy_paths": tx::encode_heavy_paths(&heavy).unwrap(),
             "prior": null,
         }),

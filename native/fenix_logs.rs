@@ -79,55 +79,90 @@ fn walk(dir: &Path, extensions: &[&str], found: &mut Vec<(PathBuf, std::time::Sy
     }
 }
 
-/// The last `FILE_LIMIT` bytes of a regular file, and whether it was cut.
-fn tail(path: &Path) -> Option<(Vec<u8>, bool)> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
+/// The last `limit` bytes of a regular file, opened with O_NOFOLLOW/O_NONBLOCK.
+fn tail(path: &Path, limit: u64) -> Option<(Vec<u8>, bool)> {
+    let limit = limit.min(FILE_LIMIT);
+    if limit == 0 {
         return None;
     }
-    let mut file = fs::File::open(path).ok()?;
-    let start = meta.len().saturating_sub(FILE_LIMIT);
+    let mut file = files::open_at(rustix::fs::CWD, path, false, false).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(limit);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
-    file.take(FILE_LIMIT).read_to_end(&mut bytes).ok()?;
+    file.take(limit).read_to_end(&mut bytes).ok()?;
     Some((bytes, start > 0))
 }
 
-/// The first `head` and last `tail` bytes of a regular file, with a marker
-/// where the middle was left out, and whether it was cut.
-fn ends(path: &Path, head: u64, tail: u64) -> Option<(Vec<u8>, bool)> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
+/// The first `head` and last `tail` bytes of a regular file, opened with O_NOFOLLOW/O_NONBLOCK.
+fn ends(path: &Path, head: u64, tail: u64, limit: u64) -> Option<(Vec<u8>, bool)> {
+    let mut file = files::open_at(rustix::fs::CWD, path, false, false).ok()?;
+    let len = file.metadata().ok()?.len();
+    let cap = limit.min(head.saturating_add(tail));
+    if cap == 0 {
         return None;
     }
-    let mut file = fs::File::open(path).ok()?;
-    let len = meta.len();
     let mut bytes = Vec::new();
     if len <= head + tail {
-        file.take(head + tail).read_to_end(&mut bytes).ok()?;
-        return Some((bytes, false));
+        let to_read = len.min(cap);
+        file.take(to_read).read_to_end(&mut bytes).ok()?;
+        return Some((bytes, len > cap));
     }
+    let head = head.min(cap);
+    let tail = tail.min(cap.saturating_sub(head));
     (&mut file).take(head).read_to_end(&mut bytes).ok()?;
     let left_out = len - head - tail;
     bytes.extend_from_slice(
         format!("\n[Flightdeck: {left_out} bytes in the middle of this log are left out]\n")
             .as_bytes(),
     );
-    file.seek(SeekFrom::Start(len - tail)).ok()?;
-    file.take(tail).read_to_end(&mut bytes).ok()?;
+    if tail > 0 {
+        file.seek(SeekFrom::Start(len - tail)).ok()?;
+        file.take(tail).read_to_end(&mut bytes).ok()?;
+    }
     Some((bytes, true))
+}
+
+fn anchored_dir(prefix: &Path, candidate: &Path) -> bool {
+    let Ok(prefix_real) = prefix.canonicalize() else {
+        return false;
+    };
+    let Ok(candidate_real) = candidate.canonicalize() else {
+        return false;
+    };
+    if !candidate_real.starts_with(&prefix_real) {
+        return false;
+    }
+    let mut cursor = prefix.to_path_buf();
+    let Ok(rel) = candidate.strip_prefix(prefix) else {
+        return false;
+    };
+    for part in rel.components() {
+        cursor.push(part);
+        if !fs::symlink_metadata(&cursor).is_ok_and(|m| m.is_dir()) {
+            return false;
+        }
+    }
+    true
 }
 
 fn fenix_files(prefix: &Path) -> Vec<(PathBuf, String)> {
     let mut result = Vec::new();
     let mut found = Vec::new();
+    let mut roots = Vec::new();
     let program_data = prefix.join("drive_c/ProgramData/Fenix");
-    walk(&program_data, EXTENSIONS, &mut found);
-    let mut roots = vec![(program_data, "fenix/ProgramData/Fenix".to_string())];
+    if anchored_dir(prefix, &program_data) {
+        walk(&program_data, EXTENSIONS, &mut found);
+        roots.push((program_data, "fenix/ProgramData/Fenix".to_string()));
+    }
     if let Ok(users) = crate::fenix_setup::user_folders(prefix) {
         for user in users {
             for base in ["AppData/Local", "AppData/Roaming"] {
-                let Ok(items) = fs::read_dir(user.join(base)) else {
+                let base_dir = user.join(base);
+                if !anchored_dir(prefix, &base_dir) {
+                    continue;
+                }
+                let Ok(items) = fs::read_dir(&base_dir) else {
                     continue;
                 };
                 for item in items.filter_map(|v| v.ok()) {
@@ -188,13 +223,14 @@ pub fn write(sources: &Sources, out: &Path) -> Result<PathBuf> {
     }
     entries.extend(fenix_files(&sources.prefix));
     for (path, name) in entries {
-        if total >= TOTAL_LIMIT {
+        let remaining = TOTAL_LIMIT.saturating_sub(total);
+        if remaining == 0 {
             break;
         }
         let part = if name.starts_with(RUN_LOGS) {
-            ends(&path, RUN_HEAD, RUN_TAIL)
+            ends(&path, RUN_HEAD, RUN_TAIL, remaining)
         } else {
-            tail(&path)
+            tail(&path, remaining)
         };
         if let Some((bytes, cut)) = part {
             total += bytes.len() as u64;

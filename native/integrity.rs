@@ -182,6 +182,8 @@ pub fn verify(game: &Path, cancel: &AtomicBool, mut notify: impl FnMut(&Report))
         ..Default::default()
     };
     let mut buffer = vec![0u8; 1024 * 1024];
+    let mut last_percent = usize::MAX;
+    let mut last_notify = std::time::Instant::now();
     for entry in &baseline.index.files {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
@@ -230,7 +232,17 @@ pub fn verify(game: &Path, cancel: &AtomicBool, mut notify: impl FnMut(&Report))
             Err(_) => report.unreadable += 1,
         }
         report.checked += 1;
-        notify(&report);
+        let percent = (report.checked * 100)
+            .checked_div(report.total)
+            .unwrap_or(100);
+        if report.checked == report.total
+            || percent != last_percent
+            || last_notify.elapsed() >= std::time::Duration::from_millis(250)
+        {
+            notify(&report);
+            last_percent = percent;
+            last_notify = std::time::Instant::now();
+        }
     }
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled);

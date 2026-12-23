@@ -710,12 +710,8 @@ fn configure_for(profile: &Profile, enable: bool) -> Result<()> {
     )
 }
 pub fn snapshot(app: &Launcher) -> Value {
-    let selected = Profile::selected(app);
-    let context = Launcher::context(&app.lock());
-    let (busy, playing, closing, job) = selected
-        .as_ref()
-        .map(|p| addon_apps::job(app, "gsx", p))
-        .unwrap_or((false, false, false, Value::Null));
+    let (selected, context, (busy, playing, closing, job)) =
+        addon_apps::snapshot_context(app, "gsx");
     let mut value = json!({"state":"unavailable","message":"","prepared":false,"engine_ready":false,"engine_missing":[],"can_repair_engine":false,"package_installed":false,"startup_found":false,"configured":false,"can_recover":false,"idle":false,"verified_in_simulator":false,"runtime_path":context,"job":job,"busy":busy||playing,"manager_running":false,"can_change":false,"can_stop":false});
     if let Ok(profile) = &selected {
         let root = &profile.root;
@@ -782,12 +778,12 @@ pub fn snapshot(app: &Launcher) -> Value {
                     startup_error.as_deref().unwrap_or("Installation und Lizenz prüft FSDT. Der GSX-Flugbetrieb unter Linux ist noch nicht bestätigt.")
                 });
             }
-            let idle = wine_processes::idle(&prefix).is_ok();
             let processes = if prefix.exists() {
                 Some(wine_processes::Processes::new(&prefix)?)
             } else {
                 None
             };
+            let idle = processes.as_ref().is_none_or(|p| !p.any(None));
             let running = processes.as_ref().is_some_and(|p| p.any(Some(MANAGERS)));
             let game = processes
                 .as_ref()

@@ -342,28 +342,58 @@ impl App {
         }
         let launcher = self.data("launcher-update");
         let game = self.data("game-update");
-        let mut launcher_actions = vec![];
-        if !active(&launcher["job"]) && !yes(launcher, "pending_restart") {
-            launcher_actions.push(("Nach Updates suchen", Launcher("check")));
-        }
-        for (title, op, visible) in [
-            (
-                "Herunterladen & installieren",
-                "install",
-                yes(launcher, "can_install"),
-            ),
-            (
+        let mut launcher_buttons = row![].spacing(10);
+        if yes(launcher, "pending_restart") {
+            let action = Launcher("restart");
+            launcher_buttons = launcher_buttons.push(self.control(
                 "Flightdeck jetzt neu starten",
-                "restart",
-                yes(launcher, "pending_restart"),
-            ),
-            ("Abbrechen", "cancel", active(&launcher["job"])),
-        ] {
-            if visible {
-                launcher_actions.push((title, Launcher(op)));
-            }
+                self.request(&action).map(|_| Message::Action(action)),
+                true,
+            ));
+        } else if yes(launcher, "can_install") {
+            let action = Launcher("install");
+            launcher_buttons = launcher_buttons.push(self.control(
+                "Herunterladen & installieren",
+                self.request(&action).map(|_| Message::Action(action)),
+                true,
+            ));
         }
-        let mut launcher_view=column![self.paragraph(self.t("Lade neue Flightdeck-Versionen direkt von GitHub. Deine Einstellungen bleiben erhalten.").to_string()),self.job("launcher-update"),self.actions(&launcher_actions)].spacing(16);
+        if !active(&launcher["job"]) && !yes(launcher, "pending_restart") {
+            launcher_buttons =
+                launcher_buttons.push(self.action("Nach Updates suchen", Launcher("check")));
+        }
+        if active(&launcher["job"]) {
+            launcher_buttons = launcher_buttons.push(self.action("Abbrechen", Launcher("cancel")));
+        }
+        let mut launcher_view = column![self.paragraph(
+            self.t("Lade neue Flightdeck-Versionen direkt von GitHub. Deine Einstellungen bleiben erhalten.")
+                .to_string()
+        )]
+        .spacing(16);
+        if !self.stopped() {
+            launcher_view = launcher_view.push(label(
+                self.tr(
+                    "MSFS läuft gerade. Beende den Simulator, um Flightdeck zu aktualisieren oder neu zu starten.",
+                    "MSFS is currently running. Close the simulator to update or restart Flightdeck.",
+                ),
+                14.0,
+                Weight::Semibold,
+                iced::color!(0xf2cb78),
+            ));
+        } else if self.reserved() && !active(&launcher["job"]) {
+            launcher_view = launcher_view.push(label(
+                self.tr(
+                    "Es läuft bereits ein anderer Vorgang. Launcher-Updates werden danach freigegeben.",
+                    "Another operation is already running. Launcher updates will become available once it finishes.",
+                ),
+                14.0,
+                Weight::Semibold,
+                iced::color!(0xf2cb78),
+            ));
+        }
+        launcher_view = launcher_view
+            .push(self.job("launcher-update"))
+            .push(launcher_buttons.wrap());
         if !s(launcher, "unavailable_reason").is_empty() {
             launcher_view = launcher_view.push(self.paragraph(s(launcher, "unavailable_reason")));
         }
@@ -411,16 +441,40 @@ impl App {
             .spacing(20)
             .into();
         }
-        let mut game_actions = vec![];
-        if !active(&game["job"]) {
-            game_actions.push(if yes(game, "auth_required") {
-                ("Mit Microsoft anmelden und prüfen", Game("sign-in"))
+        let update_available = yes(game, "update_available");
+        let update_ready = game["job"]["state"] == "ready" && yes(game, "can_start");
+        let mut game_buttons = row![].spacing(10);
+        if update_ready {
+            let action = Game("start");
+            let label_text = if game["job"]["operation"] == "repair" {
+                "Reparatur starten"
             } else {
-                ("Nach Updates suchen", Game("check"))
-            });
-        }
-        if game["job"]["state"] == "ready" && yes(game, "can_start") {
-            game_actions.push(("Update herunterladen", Game("start")));
+                "Update herunterladen & installieren"
+            };
+            game_buttons = game_buttons.push(self.control(
+                label_text,
+                self.request(&action).map(|_| Message::Action(action)),
+                true,
+            ));
+        } else if !active(&game["job"]) {
+            if yes(game, "auth_required") {
+                let action = Game("sign-in");
+                game_buttons = game_buttons.push(self.control(
+                    "Mit Microsoft anmelden und prüfen",
+                    self.request(&action).map(|_| Message::Action(action)),
+                    true,
+                ));
+            } else if update_available {
+                let action = Game("install");
+                game_buttons = game_buttons.push(self.control(
+                    "Update herunterladen & installieren",
+                    self.request(&action).map(|_| Message::Action(action)),
+                    true,
+                ));
+                game_buttons = game_buttons.push(self.action("Erneut prüfen", Game("check")));
+            } else {
+                game_buttons = game_buttons.push(self.action("Nach Updates suchen", Game("check")));
+            }
         }
         for (title, op) in [
             ("Download pausieren", "pause"),
@@ -429,22 +483,78 @@ impl App {
             ("Abbrechen", "cancel"),
         ] {
             if self.request(&SetupControl(op)).is_some() {
-                game_actions.push((title, SetupControl(op)));
+                game_buttons = game_buttons.push(self.action(title, SetupControl(op)));
             }
         }
-        let message = if game["available"] == false {
-            s(game, "unavailable_reason")
+        game_buttons = game_buttons.push(self.refresh_button());
+        let blocker_notice: Option<(&str, Option<(&str, Page)>)> = if !self.stopped() {
+            Some((
+                self.tr(
+                    "MSFS läuft gerade. Beende den Simulator, um Spielupdates oder Dateiprüfungen zu starten.",
+                    "MSFS is currently running. Close the simulator to start game updates or file checks.",
+                ),
+                None,
+            ))
+        } else if s(&self.status()["cloud"], "state") == "attention" {
+            Some((
+                self.tr(
+                    "Für deine Spielstände steht eine Aktion aus. Öffne „Spielstände“, bevor du Spielupdates oder Reparaturen startest.",
+                    "A cloud-save notice needs your attention. Open Saves before starting game updates or repairs.",
+                ),
+                Some((
+                    self.tr("Spielstände öffnen", "Open Saves"),
+                    Page::Saves,
+                )),
+            ))
+        } else if ["syncing", "playing"].contains(&s(&self.status()["cloud"], "state")) {
+            Some((
+                self.tr(
+                    "Die Spielstand-Synchronisierung läuft gerade. Spielupdates werden danach freigegeben.",
+                    "Cloud save synchronization is currently in progress. Game updates will become available once it finishes.",
+                ),
+                None,
+            ))
+        } else if self.reserved() && !active(&game["job"]) {
+            Some((
+                self.tr(
+                    "Es läuft bereits ein anderer Vorgang. Spielupdates werden danach freigegeben.",
+                    "Another operation is already running. Game updates will become available once it finishes.",
+                ),
+                None,
+            ))
+        } else {
+            None
+        };
+        let message: String = if game["available"] == false {
+            s(game, "unavailable_reason").into()
+        } else if update_available && !s(game, "latest_version").is_empty() {
+            self.tr(
+                "Version {version} ist verfügbar. Starte das Update direkt hier; deine bisherige Version bleibt für eine Rückkehr erhalten.",
+                "Version {version} is available. Start the update right here; your previous version is kept for rollback.",
+            )
+            .replace("{version}", s(game, "latest_version"))
         } else {
             self.t("Die Prüfung lädt kein Update herunter. Du startest den Download anschließend selbst.")
+                .into()
         };
-        let game_view = column![
-            self.paragraph(message),
-            self.job("game-update"),
-            row![self.actions(&game_actions), self.refresh_button()]
-                .spacing(10)
-                .wrap()
-        ]
-        .spacing(16);
+        let mut game_view = column![self.paragraph(message)].spacing(16);
+        if let Some((reason, target)) = blocker_notice {
+            let mut banner = column![label(
+                reason.to_string(),
+                14.0,
+                Weight::Semibold,
+                iced::color!(0xf2cb78)
+            )]
+            .spacing(10);
+            if let Some((link_label, page)) = target {
+                banner =
+                    banner.push(self.control(link_label, Some(Message::Navigate(page)), false));
+            }
+            game_view = game_view.push(banner);
+        }
+        game_view = game_view
+            .push(self.job("game-update"))
+            .push(game_buttons.wrap());
         let integrity = &game["integrity"];
         let integrity_status = if integrity["available"] == false {
             s(integrity, "unavailable_reason")
@@ -497,31 +607,36 @@ impl App {
                 .spacing(12),
             )
         } else {
-            row![
-                column![
-                    label(
-                        self.t("Fenix Linux-Patch").to_string(),
-                        16.0,
-                        Weight::Semibold,
-                        INK
-                    ),
-                    self.paragraph(
-                        self.t(
-                            "Den passenden Patch lädt Flightdeck unter Mods automatisch von GitHub."
+            container(
+                row![
+                    column![
+                        label(
+                            self.t("Fenix Linux-Patch").to_string(),
+                            16.0,
+                            Weight::Semibold,
+                            INK
+                        ),
+                        self.paragraph(
+                            self.t(
+                                "Den passenden Patch lädt Flightdeck unter Mods automatisch von GitHub."
+                            )
+                            .to_string()
                         )
-                        .to_string()
+                    ]
+                    .spacing(5)
+                    .width(Length::Fill),
+                    self.control(
+                        "Fenix-Patch verwalten",
+                        Some(Message::Navigate(Page::Mods)),
+                        false
                     )
                 ]
-                .spacing(5)
-                .width(Length::Fill),
-                self.control(
-                    "Fenix-Patch verwalten",
-                    Some(Message::Navigate(Page::Mods)),
-                    false
-                )
-            ]
-            .spacing(20)
-            .align_y(alignment::Vertical::Center)
+                .spacing(20)
+                .align_y(alignment::Vertical::Center),
+            )
+            .padding(22)
+            .width(Length::Fill)
+            .style(card_style)
             .into()
         };
         let mut page = column![
@@ -636,8 +751,7 @@ impl App {
                 rule::vertical(1),
                 metric("Backups", number(&saves["backups"]).to_string())
             ]
-            .spacing(28)
-            .height(64),
+            .spacing(28),
         )
         .padding(28)
         .width(Length::Fill)
@@ -651,7 +765,7 @@ impl App {
                             .to_string()
                     ),
                     label(
-                        self.t(if yes(saves, "can_backup") {
+                        self.t(if self.request(&Backup).is_some() {
                             "Du kannst jetzt ein Backup anlegen."
                         } else {
                             "Beende zuerst das Spiel und laufende Einrichtungsvorgänge."
@@ -672,22 +786,42 @@ impl App {
         .padding(28)
         .width(Length::Fill)
         .style(card_style);
-        column![
+        let mut page = column![
             self.heading(self.t("Deine Spielstände").to_string()),
-            self.paragraph(self.t("Deine Spielstände werden automatisch abgeglichen. Lokale Sicherungen bleiben auf diesem Rechner.").to_string()),
-            container(self.automatic_saves()).padding(26).width(Length::Fill).style(card_style),
-            metrics,backup,
-            self.pairs(&saves["last_backup"],&[("created_at","Letztes Backup"),("name","Datei")]),
-            self.card("Backups bleiben lokal.",self.paragraph(self.t("MSFS speichert während des Spiels lokal. Flightdeck gleicht vor dem Start und nach dem Beenden mit der Xbox-Cloud ab. Zusätzliche Backups bleiben auf diesem Rechner.").to_string())),
-            self.disclosure(
+            self.paragraph(
+                self.t("Deine Spielstände werden automatisch abgeglichen. Lokale Sicherungen bleiben auf diesem Rechner.")
+                    .to_string()
+            ),
+        ]
+        .spacing(20);
+        if yes(&self.status()["cloud"], "enabled") {
+            page = page.push(
+                container(self.automatic_saves())
+                    .padding(26)
+                    .width(Length::Fill)
+                    .style(card_style),
+            );
+        }
+        page.push(metrics)
+            .push(backup)
+            .push(self.pairs(
+                &saves["last_backup"],
+                &[("created_at", "Letztes Backup"), ("name", "Datei")],
+            ))
+            .push(self.card(
+                "Backups bleiben lokal.",
+                self.paragraph(
+                    self.t("MSFS speichert während des Spiels lokal. Flightdeck gleicht vor dem Start und nach dem Beenden mit der Xbox-Cloud ab. Zusätzliche Backups bleiben auf diesem Rechner.")
+                        .to_string(),
+                ),
+            ))
+            .push(self.disclosure(
                 Disclosure::Cloud,
                 "Erweiterte Spielstandwerkzeuge",
                 "",
-                self.card("Xbox-Cloud-Spielstände", manual)
-            )
-        ]
-        .spacing(20)
-        .into()
+                self.card("Xbox-Cloud-Spielstände", manual),
+            ))
+            .into()
     }
     pub(crate) fn diagnostic_summary<'a>(&self, summary: &Value) -> Element<'a, Message> {
         let mut out = Column::new().spacing(14);
@@ -764,10 +898,25 @@ impl App {
         if active(&store["job"]) {
             store_actions.push(("Abbrechen", Store("cancel")));
         }
-        let mut store_view=column![
+        let mut store_view = column![
             self.paragraph(self.t("Prüft Anmeldung, Produktkatalog, Spiellizenz, Bibliothek und die Anzeige des Store-Fensters. Dabei wird keine Kaufseite geöffnet und kein Kauf ausgeführt.").to_string()),
             self.paragraph(self.t("Abgelaufene Tickets werden automatisch erneuert. Falls Microsoft eine neue Anmeldung verlangt, beende den Simulator und melde dich hier erneut an.").to_string()),
-            self.actions(&store_actions),self.job("store-check")].spacing(16);
+        ]
+        .spacing(16);
+        if !self.stopped() || (self.reserved() && !active(&store["job"])) {
+            store_view = store_view.push(label(
+                self.tr(
+                    "Beende MSFS und laufende Vorgänge, bevor du die Store-Prüfung startest.",
+                    "Close MSFS and running tasks before starting the store check.",
+                ),
+                14.0,
+                Weight::Semibold,
+                iced::color!(0xf2cb78),
+            ));
+        }
+        store_view = store_view
+            .push(self.actions(&store_actions))
+            .push(self.job("store-check"));
         for step in store["job"]["steps"]
             .as_array()
             .into_iter()
@@ -784,7 +933,54 @@ impl App {
                 ],
             ));
         }
-        let mut report=column![self.paragraph(self.tr("Beschreibe den Fehler. Flightdeck ergänzt bereinigte Diagnosedaten. Bitte keine Passwörter oder privaten Rohlogs einfügen.","Describe the issue. Flightdeck adds sanitized diagnostics. Please do not include passwords or private raw logs.")),self.options("Kategorie","category",&[("graphics","Grafik / NVIDIA"),("cloud","Cloud-Sync"),("marketplace","Marketplace"),("installation","Installation / Start"),("other","Anderer Fehler")]),column![label(self.t("Was ist passiert?").to_string(),14.0,Weight::Semibold,INK),text_editor(&self.description).placeholder(self.tr("Mindestens 10 Zeichen","At least 10 characters")).height(150).padding(12).on_action(Message::EditDescription)].spacing(8)].spacing(16);
+        let desc_len = self.forms.get("description").trim().chars().count();
+        let mut desc_block = column![
+            label(
+                self.t("Was ist passiert?").to_string(),
+                14.0,
+                Weight::Semibold,
+                INK
+            ),
+            text_editor(&self.description)
+                .placeholder(self.tr("Mindestens 10 Zeichen", "At least 10 characters"))
+                .height(150)
+                .padding(12)
+                .on_action(Message::EditDescription)
+        ]
+        .spacing(8);
+        if desc_len < 10 {
+            desc_block = desc_block.push(label(
+                format!(
+                    "{desc_len}/10 {}",
+                    self.tr(
+                        "Zeichen (bitte mindestens 10 Zeichen eingeben).",
+                        "characters (please enter at least 10 characters)."
+                    )
+                ),
+                12.0,
+                Weight::Normal,
+                MUTED,
+            ));
+        }
+        let mut report = column![
+            self.paragraph(self.tr(
+                "Bitte keine Passwörter oder privaten Rohlogs einfügen.",
+                "Please do not include passwords or private raw logs."
+            )),
+            self.options(
+                "Kategorie",
+                "category",
+                &[
+                    ("graphics", "Grafik / NVIDIA"),
+                    ("cloud", "Cloud-Sync"),
+                    ("marketplace", "Marketplace"),
+                    ("installation", "Installation / Start"),
+                    ("other", "Anderer Fehler")
+                ]
+            ),
+            desc_block
+        ]
+        .spacing(16);
         if self.forms.get("category") == "graphics" {
             for (field, title) in [
                 ("menus_visible", "Menüs sind sichtbar"),
@@ -827,7 +1023,14 @@ impl App {
                             (!self.exporting && self.mail_uri().is_some())
                                 .then_some(Message::MailReport),
                         ),
-                )
+                );
+            if self.mail_uri().is_none() {
+                report = report.push(self.paragraph(self.tr(
+                    "Der Bericht ist zu groß für einen direkten E-Mail-Link. Kopiere oder speichere ihn stattdessen als Datei.",
+                    "This report is too large for a direct email link. Copy or save it as a file instead.",
+                )));
+            }
+            report = report
                 .push(self.action("Entwurf löschen", ReportDiscard))
                 .push(label(text, 12.0, Weight::Normal, MUTED));
         }

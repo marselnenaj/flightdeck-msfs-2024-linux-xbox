@@ -31,7 +31,6 @@ const HUB_EXE: &str = "Navigraph Hub.exe";
 // Hub 1.2.x wraps 7-Zip in Process Governor, whose job-object freeze call
 // fails in Wine (Win32Exception 87). Without the file, Hub runs 7za directly.
 const GOVERNOR: &str = "resources/assets/bin/procgov.exe";
-const GOVERNOR_DISABLED: &str = "resources/assets/bin/procgov.exe.flightdeck-disabled";
 const SIMLINK_DIRS: &[&str] = &[
     "drive_c/Program Files/Navigraph/Simlink",
     "drive_c/Program Files (x86)/Navigraph/Simlink",
@@ -193,24 +192,27 @@ pub fn simlink_without_login_start(prefix: &Path) -> Result<()> {
 /// Move Process Governor aside. Hub updates restore it, so this runs before
 /// every start; a previously disabled copy is replaced by the newer file.
 pub fn disable_governor(directory: &Path) -> Result<bool> {
-    let active = directory.join(GOVERNOR);
-    let disabled = directory.join(GOVERNOR_DISABLED);
-    if files::exists(&active) {
-        require(
-            !active.symlink_metadata()?.is_symlink(),
-            "Ungültige Navigraph-Hilfsdatei.",
-        )?;
-        fs::rename(&active, &disabled)?;
-        files::directory(
-            active
-                .parent()
-                .ok_or(Error::Invalid("Ungültige Navigraph-Hilfsdatei."))?,
-            false,
-        )?
-        .sync_all()?;
-        return Ok(true);
+    let mut dir = files::directory(directory, false)?;
+    for part in ["resources", "assets", "bin"] {
+        match files::open_at(&dir, part, true, false) {
+            Ok(next) => dir = next,
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
     }
-    Ok(false)
+    match rustix::fs::statat(&dir, "procgov.exe", rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => {
+            require(
+                (stat.st_mode & 0o170000) == 0o100000,
+                "Ungültige Navigraph-Hilfsdatei.",
+            )?;
+            rustix::fs::renameat(&dir, "procgov.exe", &dir, "procgov.exe.flightdeck-disabled")?;
+            dir.sync_all()?;
+            Ok(true)
+        }
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 /// Make closing Hub's window quit it and keep it out of Windows login startup.
 /// Hub otherwise keeps running in the background, which Flightdeck's setup
@@ -220,12 +222,18 @@ pub fn prefer_foreground(directory: &Path) -> Result<()> {
         .ancestors()
         .nth(4)
         .ok_or(Error::Invalid("Ungültiger Navigraph-Programmpfad."))?;
-    let folder = user.join("AppData/Roaming/navigraph-hub");
-    let path = folder.join("config.json");
-    let mut config = if files::exists(&path) {
-        files::json::<Value>(&path, 4 * 1024 * 1024)?
-    } else {
-        json!({})
+    let mut dir = files::directory(user, false)?;
+    for part in ["AppData", "Roaming", "navigraph-hub"] {
+        match rustix::fs::mkdirat(&dir, part, rustix::fs::Mode::from_raw_mode(0o700)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        dir = files::open_at(&dir, part, true, false)?;
+    }
+    let mut config = match files::open_at(&dir, "config.json", false, false) {
+        Ok(file) => serde_json::from_slice::<Value>(&files::read_file(file, 4 * 1024 * 1024)?)?,
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(error) => return Err(error),
     };
     let settings = config
         .as_object_mut()
@@ -237,9 +245,11 @@ pub fn prefer_foreground(directory: &Path) -> Result<()> {
     }
     settings.insert("runInBackground".into(), json!(false));
     settings.insert("autoLaunch".into(), json!(false));
-    fs::create_dir_all(&folder)?;
-    contained(&folder, user)?;
-    files::atomic_json(&path, &config)
+    files::atomic_at(
+        &dir,
+        "config.json",
+        format!("{}\n", serde_json::to_string_pretty(&config)?).as_bytes(),
+    )
 }
 fn governor_active(directory: &Path) -> bool {
     files::exists(&directory.join(GOVERNOR))
@@ -443,12 +453,8 @@ fn packages_for(profile: &Profile) -> Result<Vec<String>> {
     Ok(found)
 }
 pub fn snapshot(app: &Launcher) -> Value {
-    let selected = Profile::selected(app);
-    let context = Launcher::context(&app.lock());
-    let (busy, playing, closing, job) = selected
-        .as_ref()
-        .map(|p| addon_apps::job(app, "navigraph", p))
-        .unwrap_or((false, false, false, Value::Null));
+    let (selected, context, (busy, playing, closing, job)) =
+        addon_apps::snapshot_context(app, "navigraph");
     let mut value = json!({"state":"unavailable","message":"","hub_installed":false,"governor_disabled":false,"simlink_installed":false,"simlink_signed_in":false,"settings_found":false,"startup":false,"handler":false,"packages":[],"hub_running":false,"simlink_running":false,"idle":false,"runtime_path":context,"job":job,"busy":busy||playing,"can_change":false,"can_stop":false});
     if let Ok(profile) = &selected {
         value["profile_token"] = json!(profile.revision);
@@ -484,7 +490,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             let hub_running = processes.any(Some(HUB));
             let simlink_running = processes.any(Some(SIMLINK));
             let game = processes.any(Some(wine_processes::GAMES));
-            let idle = wine_processes::idle(prefix).is_ok();
+            let idle = !processes.any(None);
             value["hub_running"] = json!(hub_running);
             value["simlink_running"] = json!(simlink_running);
             value["idle"] = json!(idle);
@@ -603,9 +609,21 @@ fn open_hub(ctx: &Context, profile: &Profile) -> Result<()> {
     ctx.progress(
         "Melde dich in Navigraph Hub an und installiere die Navdata. Schließe Hub danach vollständig.",
     );
-    let result = interactive(ctx, profile, &wine, &[&directory.join(HUB_EXE)], HUB);
+    let result = interactive(
+        ctx,
+        profile,
+        &wine,
+        &[
+            &directory.join(HUB_EXE),
+            Path::new("--no-sandbox"),
+            Path::new("--disable-gpu"),
+            Path::new("--disable-features=HideCursorWhileTyping"),
+        ],
+        HUB,
+    );
     let cleanup = remove_run_entries(&wine, &prefix);
-    result.and(cleanup)
+    let stopped = profile.stop(HUB);
+    result.and(cleanup).and(stopped)
 }
 fn install_simlink(ctx: &Context, profile: &Profile, installer: &Path) -> Result<()> {
     let wine = profile.wine(ctx, "navigraph-simlink-setup.log")?;
@@ -646,7 +664,8 @@ fn open_simlink(ctx: &Context, profile: &Profile) -> Result<()> {
     // The first start creates the settings file with login start turned on.
     let settings = simlink_without_login_start(&prefix);
     let cleanup = remove_run_entries(&wine, &prefix);
-    result.and(settings).and(cleanup)
+    let stopped = profile.stop(SIMLINK);
+    result.and(settings).and(cleanup).and(stopped)
 }
 fn installer_path(data: &Value, app: App) -> Result<PathBuf> {
     let path = PathBuf::from(string(data, "installer_path")?.trim());

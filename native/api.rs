@@ -119,12 +119,24 @@ pub fn post(app: &Arc<Launcher>, path: &str, data: &Value, locale: &str) -> Opti
         "/api/mods/preview-remove" => crate::mods::preview_remove(app, data),
         "/api/mods/remove" => crate::mods::remove(app, data),
         "/api/mods/discard-remove" => crate::mods::discard_remove(app, data),
-        "/api/game-update/check" | "/api/game-update/repair/check" | "/api/game-update/verify" => {
-            crate::setup::check(
-                app,
-                &json!({"mode":"update","operation":if path.ends_with("/verify"){"verify"}else if path.contains("/repair/"){"repair"}else{"update"},"sign_in":data.get("sign_in").cloned().unwrap_or(json!(false))}),
-            )
-        }
+        "/api/game-update/check"
+        | "/api/game-update/install"
+        | "/api/game-update/repair/check"
+        | "/api/game-update/verify" => crate::setup::check(
+            app,
+            &json!({
+                "mode": "update",
+                "operation": if path.ends_with("/verify") {
+                    "verify"
+                } else if path.contains("/repair/") {
+                    "repair"
+                } else {
+                    "update"
+                },
+                "auto_start": path.ends_with("/install"),
+                "sign_in": data.get("sign_in").cloned().unwrap_or(json!(false))
+            }),
+        ),
         "/api/game-update/start" => {
             let job = app.job("setup");
             crate::error::require(

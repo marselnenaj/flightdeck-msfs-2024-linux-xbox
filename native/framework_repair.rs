@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -382,9 +381,7 @@ fn write_loader_dll(prefix: &Path, folder: &str, bytes: &[u8]) -> Result<()> {
     }
     require(matches.len() <= 1, ".NET-Datei fehlt oder ist mehrdeutig.")?;
     let target = matches.pop().unwrap_or_else(|| dir.join("mscoree.dll"));
-    files::atomic(&target, bytes)?;
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
-    Ok(())
+    files::atomic_mode(&target, bytes, 0o644)
 }
 
 /// Install verified native Microsoft `mscoree.dll` binaries into `system32`

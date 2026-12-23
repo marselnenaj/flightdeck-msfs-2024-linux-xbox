@@ -152,6 +152,7 @@ fn prepare_with_workspace(
             .ok_or(Error::Invalid("Ungültiger Zielpfad."))?,
         ".flightdeck-setup-",
     )?;
+    let stage_id = crate::owned_tree::identity(&stage)?;
     let mut relocated: Vec<(PathBuf, PathBuf)> = Vec::new();
     let result = (|| {
         for name in ["private", "local", "games", "bin"] {
@@ -280,11 +281,14 @@ fn prepare_with_workspace(
         }
         Ok(dest)
     })();
+    let mut restored = true;
     for (source, staged) in relocated.into_iter().rev() {
-        let _ = tx::publish(&staged, &source);
+        if tx::publish(&staged, &source).is_err() {
+            restored = false;
+        }
     }
-    if stage.exists() {
-        let _ = fs::remove_dir_all(&stage);
+    if restored && files::exists(&stage) {
+        let _ = crate::owned_tree::remove(&stage, stage_id);
     }
     result
 }
@@ -586,7 +590,12 @@ pub fn check(app: &Arc<Launcher>, data: &Value) -> Result<Value> {
             ctx.interrupted()?;ctx.launcher.lock().plans.insert("setup".into(),plan.clone());
             if plan["mode"]=="update"{
                 let newer=plan["current"]["version"].as_str().map(|v|Ok::<bool,Error>(game_package::version(string(&plan["latest"],"version")?)?>game_package::version(v)?)).transpose()?.unwrap_or(false);
-                let repair=data["operation"]=="repair";let ready=newer||repair;
+                let repair=data["operation"]=="repair";
+                if newer && !repair && data["auto_start"] == true {
+                    crate::game_update::install(&ctx,&plan)?;
+                    return Ok(json!({"state":"complete","phase":"complete","installed_version":plan["latest"]["version"],"latest_version":plan["latest"]["version"],"update_available":false,"auth_required":false,"progress":100,"can_pause":false,"can_resume":false,"transfer":null,"message":"Spielupdate abgeschlossen. Die vorherige Version bleibt für eine Rückkehr erhalten."}));
+                }
+                let ready=newer||repair;
                 return Ok(json!({"state":if ready{"ready"}else{"complete"},"phase":if ready{"ready"}else{"complete"},"installed_version":plan["current"]["version"],"latest_version":plan["latest"]["version"],"update_available":newer,"auth_required":false,"progress":100,"message":if repair{"Die vollständige Reparatur ist vorbereitet. Das Store-Basispaket wird nach Bestätigung neu heruntergeladen."}else if newer{"Eine neue Spielversion ist verfügbar. Das Update kann gestartet werden."}else{"Die installierte Spielversion ist aktuell."}}));
             }
             Ok(json!({"state":"ready","phase":"ready","message":"Prüfung abgeschlossen. Die Einrichtung kann gestartet werden.","progress":100,"runtime_path":if plan["mode"]=="existing"{plan["runtime_path"].clone()}else{plan["destination_path"].clone()},"market":plan["market"],"prefix_bytes":plan["prefix_bytes"]}))

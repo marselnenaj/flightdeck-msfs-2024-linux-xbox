@@ -31,7 +31,7 @@ pub fn handler_bytes(launcher: &Path, state_dir: &Path) -> Result<Vec<u8>> {
         .map(|(scheme, _)| format!("x-scheme-handler/{scheme};"))
         .collect();
     Ok(format!(
-        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Flightdeck Navigraph sign-in\nExec=\"{}\" --state-dir \"{}\" navigraph-url %u\nTerminal=false\nNoDisplay=true\nMimeType={mime}\nStartupNotify=false\n",
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Flightdeck Navigraph sign-in\nExec=\"{}\" --state-dir \"{}\" navigraph-url -- %u\nTerminal=false\nNoDisplay=true\nMimeType={mime}\nStartupNotify=false\n",
         installer::exec_argument(launcher)?,
         installer::exec_argument(state_dir)?,
     )
@@ -105,13 +105,21 @@ pub fn register_handler(state_dir: &Path) -> Result<()> {
 }
 pub fn callback_app(url: &str) -> Result<App> {
     require(
-        url.len() <= 16 * 1024 && !url.chars().any(char::is_control),
+        url.len() <= 16 * 1024
+            && !url
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\')),
         "Ungültiger Navigraph-Link.",
     )?;
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| Error::Invalid("Ungültiger Navigraph-Link."))?;
     let (scheme, rest) = url
         .split_once("://")
         .ok_or(Error::Invalid("Ungültiger Navigraph-Link."))?;
-    require(!rest.is_empty(), "Ungültiger Navigraph-Link.")?;
+    require(
+        !rest.is_empty() && parsed.scheme().eq_ignore_ascii_case(scheme),
+        "Ungültiger Navigraph-Link.",
+    )?;
     SCHEMES
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(scheme))

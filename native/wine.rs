@@ -205,6 +205,7 @@ pub struct Wine<'a> {
     pub cancel: &'a AtomicBool,
     fenix: bool,
     server_sync: bool,
+    match_live_session: bool,
     extra_env: BTreeMap<String, String>,
 }
 impl<'a> Wine<'a> {
@@ -219,6 +220,7 @@ impl<'a> Wine<'a> {
             cancel,
             fenix: true,
             server_sync: false,
+            match_live_session: false,
             extra_env: BTreeMap::new(),
         })
     }
@@ -237,6 +239,9 @@ impl<'a> Wine<'a> {
     }
     pub(crate) fn use_server_sync(&mut self) {
         self.server_sync = true;
+    }
+    pub(crate) fn match_live_session(&mut self) {
+        self.match_live_session = true;
     }
     pub(crate) fn set_environment(&mut self, values: BTreeMap<String, String>) {
         self.extra_env = values;
@@ -259,6 +264,9 @@ impl<'a> Wine<'a> {
             }
         }
         env.extend(self.extra_env.clone());
+        if self.match_live_session {
+            crate::wine_processes::apply_session_sync(&mut env, &self.prefix);
+        }
         env
     }
     pub fn run<S: AsRef<OsStr>>(

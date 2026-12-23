@@ -42,6 +42,14 @@ pub fn validate(root: &Path, recovery: bool) -> Result<()> {
         "Expected Flightdeck's runner symlink; the original runner will be retained.",
     )?;
     if !recovery {
+        require(
+            crate::gsx::complete(root),
+            "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+        )?;
+        require(
+            crate::sayintentions::complete(root),
+            "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+        )?;
         tx::prefix_system32(&root.join("local/msfs-prefix"))?;
         files::open_at(
             rustix::fs::CWD,

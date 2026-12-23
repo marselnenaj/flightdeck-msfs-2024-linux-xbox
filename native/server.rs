@@ -117,9 +117,13 @@ async fn handle(State(service): State<Service>, request: Request<Body>) -> Respo
             locale,
         );
     }
-    if headers
-        .get("Sec-Fetch-Site")
-        .is_some_and(|v| v == "cross-site")
+    let fetch_sites: Vec<_> = headers.get_all("Sec-Fetch-Site").iter().collect();
+    if fetch_sites.len() > 1
+        || fetch_sites.iter().any(|v| {
+            v.to_str()
+                .map(|s| s.trim().eq_ignore_ascii_case("cross-site"))
+                .unwrap_or(true)
+        })
     {
         return error(
             StatusCode::FORBIDDEN,

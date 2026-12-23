@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, symlink},
     path::{Path, PathBuf},
 };
 
@@ -190,8 +190,7 @@ fn prepare_with(
         for (name, bytes) in &data {
             let target = path.join(name);
             fs::create_dir_all(target.parent().expect("view parent"))?;
-            files::atomic(&target, bytes)?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
+            files::atomic_mode(&target, bytes, 0o700)?;
         }
         for name in LINKS {
             let target = path.join(name);

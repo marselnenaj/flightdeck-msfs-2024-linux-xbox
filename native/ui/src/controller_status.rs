@@ -2,6 +2,23 @@ use crate::*;
 use serde_json::json;
 
 impl App {
+    fn mod_recovery_needed(&self) -> bool {
+        self.status()["runtime"]["checks"]
+            .as_array()
+            .is_some_and(|checks| {
+                checks.iter().any(|c| {
+                    c["ok"] == false
+                        && matches!(
+                            s(c, "id"),
+                            "gsx"
+                                | "gsx_setup"
+                                | "sayintentions"
+                                | "sayintentions_setup"
+                                | "fenix_setup"
+                        )
+                })
+            })
+    }
     pub fn launch_label(&self) -> &str {
         if self.status()["game"]["state"] == "starting" && self.is_steam() {
             self.tr(
@@ -24,10 +41,22 @@ impl App {
             }
         } else if yes(&self.status()["game"], "can_stop") {
             self.tr("Simulator beenden", "Stop simulator")
+        } else if matches!(s(&self.status()["game"], "state"), "running" | "external") {
+            self.tr("Simulator läuft", "Simulator is running")
+        } else if self.status()["game"]["state"] == "starting" {
+            self.tr("Simulator wird gestartet …", "Starting simulator …")
+        } else if self.reserved() {
+            self.tr("Vorgang läuft …", "Working …")
         } else if self.status()["cloud"]["state"] == "attention" {
             self.tr("Start blockiert", "Launch blocked")
-        } else if !yes(&self.status()["runtime"], "ready") {
-            self.tr("Simulator einrichten", "Set up simulator")
+        } else if !yes(&self.status()["runtime"], "configured")
+            || !yes(&self.status()["runtime"], "ready")
+        {
+            if self.mod_recovery_needed() {
+                self.tr("Mods öffnen", "Open Mods")
+            } else {
+                self.tr("Simulator einrichten", "Set up simulator")
+            }
         } else {
             self.tr("Simulator starten", "Start simulator")
         }
@@ -38,7 +67,11 @@ impl App {
         } else if self.request(&Action::Launch).is_some() {
             Some(Message::Action(Action::Launch))
         } else if self.online && !yes(&self.status()["runtime"], "ready") {
-            Some(Message::Navigate(Page::Setup))
+            Some(Message::Navigate(if self.mod_recovery_needed() {
+                Page::Mods
+            } else {
+                Page::Setup
+            }))
         } else {
             None
         }
@@ -104,11 +137,25 @@ impl App {
                 "Warte auf den aktuellen Installationsstatus.",
                 "Waiting for the current installation status.",
             )
-        } else if !yes(&self.status()["runtime"], "configured") {
+        } else if self.reserved() {
             self.tr(
-                "Richte deine Installation vor dem ersten Start ein.",
-                "Set up your installation before the first launch.",
+                "Es läuft gerade ein Vorgang. Der Start wird danach wieder freigegeben.",
+                "An operation is currently in progress. Launch will become available once it finishes.",
             )
+        } else if !yes(&self.status()["runtime"], "configured")
+            || !yes(&self.status()["runtime"], "ready")
+        {
+            if self.mod_recovery_needed() {
+                self.tr(
+                    "Eine Add-on-Einrichtung ist unvollständig. Öffne Mods, um sie wiederherzustellen.",
+                    "An add-on setup is incomplete. Open Mods to recover it.",
+                )
+            } else {
+                self.tr(
+                    "Richte deine Installation vor dem ersten Start ein.",
+                    "Set up your installation before the first launch.",
+                )
+            }
         } else if self.session_failed() {
             self.tr(
                 "Die letzte Simulator-Sitzung ist fehlgeschlagen. Details findest du unter Diagnose; du kannst erneut starten.",
@@ -150,6 +197,9 @@ impl App {
                 "Cloud-Abgleich · Status unten beachten",
                 "Cloud sync · check status below",
             );
+        }
+        if self.reserved() {
+            return self.tr("Vorgang läuft …", "Working …");
         }
         match s(&self.status()["game"], "state") {
             "starting" => self.tr("Simulator wird gestartet …", "Starting simulator …"),

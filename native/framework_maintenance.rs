@@ -51,6 +51,14 @@ fn managed_addons(root: &Path) -> Result<bool> {
         )?;
         enabled = true;
     }
+    if files::exists(&root.join(crate::sayintentions::MARKER)) {
+        let state: Value = files::json(&root.join(crate::sayintentions::MARKER), 2 * 1024 * 1024)?;
+        require(
+            state["state"] == "ready",
+            "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+        )?;
+        enabled = true;
+    }
     Ok(enabled)
 }
 /// Complete only the previously verified exchange, including after a crash

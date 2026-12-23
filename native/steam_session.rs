@@ -124,23 +124,36 @@ pub fn launch(app: &Arc<Launcher>) -> Result<Value> {
         .clone()
         .ok_or(Error::Invalid("Keine Steam-Installation ausgewählt."))?;
     item.validate()?;
-    let addons = crate::addon_apps::Profile::steam(&app.state_dir, item.clone());
+    let addon_root = crate::addon_apps::Profile::steam_root(&app.state_dir, &item);
     require(
-        crate::gsx::complete(&addons.root),
+        crate::gsx::complete(&addon_root),
         "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
     )?;
     require(
-        crate::sayintentions::complete(&addons.root),
+        crate::sayintentions::complete(&addon_root),
         "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
     )?;
+    require(
+        crate::steam_fenix::complete(&item),
+        "Fenix setup is incomplete. Restore or finish it in Flightdeck before starting MSFS.",
+    )?;
     require(!running(&item)?, "Dieser Simulator läuft bereits in Steam.")?;
-    if item.prefix().exists()
-        && wine_processes::Processes::new(&item.prefix())?
-            .any(Some(crate::sayintentions::PROCESSES))
-    {
-        return Err(Error::Invalid(
-            "SayIntentions.AI läuft noch in diesem Steam-Profil und blockiert sonst Protons Spielstart (waitforexitandrun). Schließe SayIntentions.AI zuerst, starte MSFS und öffne SayIntentions.AI danach, oder aktiviere unter Mods den Autostart mit MSFS.",
-        ));
+    if item.prefix().exists() {
+        let procs = wine_processes::Processes::new(&item.prefix())?;
+        if procs.any(Some(crate::sayintentions::PROCESSES)) {
+            return Err(Error::Invalid(
+                "SayIntentions.AI läuft noch in diesem Steam-Profil und blockiert sonst Protons Spielstart (waitforexitandrun). Schließe SayIntentions.AI zuerst, starte MSFS und öffne SayIntentions.AI danach, oder aktiviere unter Mods den Autostart mit MSFS.",
+            ));
+        }
+        if procs.applications_running() {
+            return Err(Error::Invalid(
+                "In diesem Steam-Profil läuft noch ein Add-on oder Installer. Schließe es zuerst, damit Proton MSFS starten kann.",
+            ));
+        }
+        if procs.any(None) {
+            let profile = crate::addon_apps::Profile::steam(&app.state_dir, item.clone());
+            let _ = profile.stop(&[]);
+        }
     }
     // MSFS reads exe.xml at its start; a Fenix entry is checked before that.
     crate::steam_fenix::ensure_autostart(&app.state_dir, &item);

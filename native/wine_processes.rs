@@ -375,20 +375,18 @@ pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
     )
 }
 
-/// Extract synchronization environment variables from an active wineserver or
-/// simulator process in `prefix` so companion apps launched into the live
-/// session use the exact same Wine/Proton sync backend.
-pub fn session_sync_env(prefix: &Path) -> BTreeMap<String, String> {
-    const SYNC_KEYS: &[&str] = &[
-        "WINEFSYNC",
-        "WINEESYNC",
-        "PROTON_NO_NTSYNC",
-        "WINE_DISABLE_FAST_SYNC",
-        "PROTON_USE_NTSYNC",
-    ];
-    let Ok(processes) = Processes::new(prefix) else {
-        return BTreeMap::new();
-    };
+const SYNC_KEYS: &[&str] = &[
+    "WINEFSYNC",
+    "WINEESYNC",
+    "PROTON_NO_FSYNC",
+    "PROTON_NO_ESYNC",
+    "PROTON_NO_NTSYNC",
+    "WINE_DISABLE_FAST_SYNC",
+    "PROTON_USE_NTSYNC",
+];
+
+fn active_session_sync(prefix: &Path) -> Option<BTreeMap<String, String>> {
+    let processes = Processes::new(prefix).ok()?;
     let pid = processes
         .handles
         .iter()
@@ -399,17 +397,32 @@ pub fn session_sync_env(prefix: &Path) -> BTreeMap<String, String> {
                 .iter()
                 .find(|(_, handle)| alive(&handle.fd) && GAMES.contains(&handle.name.as_str()))
         })
-        .map(|(pid, _)| *pid);
-    let Some(pid) = pid else {
-        return BTreeMap::new();
-    };
-    let Ok(raw) = files::read_public(
+        .map(|(pid, _)| *pid)?;
+    let raw = files::read_public(
         &PathBuf::from(format!("/proc/{pid}/environ")),
         2 * 1024 * 1024,
-    ) else {
-        return BTreeMap::new();
-    };
-    parse_sync_environ(&raw, SYNC_KEYS)
+    )
+    .ok()?;
+    Some(parse_sync_environ(&raw, SYNC_KEYS))
+}
+
+/// Extract synchronization environment variables from an active wineserver or
+/// simulator process in `prefix` so companion apps launched into the live
+/// session use the exact same Wine/Proton sync backend.
+pub fn session_sync_env(prefix: &Path) -> BTreeMap<String, String> {
+    active_session_sync(prefix).unwrap_or_default()
+}
+
+/// Replace all Wine/Proton sync keys in `env` with the exact sync keys used by
+/// an already-running wineserver or simulator in `prefix` (when one exists).
+pub fn apply_session_sync(env: &mut BTreeMap<String, String>, prefix: &Path) {
+    if let Some(session_sync) = active_session_sync(prefix) {
+        for key in SYNC_KEYS {
+            env.remove(*key);
+        }
+        env.remove("FLIGHTDECK_SYNC_MODE");
+        env.extend(session_sync);
+    }
 }
 
 pub(crate) fn parse_sync_environ(raw: &[u8], keys: &[&str]) -> BTreeMap<String, String> {
@@ -554,13 +567,15 @@ pub fn stop_prefix(prefix: &Path, runner: &Path, names: &[&str]) -> Result<()> {
             .map(|v| v.name.clone())
             .collect();
         if !named.is_empty() {
+            let mut env = wine::environment(&processes.prefix, runner);
+            apply_session_sync(&mut env, &processes.prefix);
             let mut c = Command::new(crate::runtime::wine(runner));
             c.arg("taskkill.exe");
             for name in named {
                 c.args(["/IM", &name]);
             }
             c.env_clear()
-                .envs(wine::environment(&processes.prefix, runner))
+                .envs(env)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());

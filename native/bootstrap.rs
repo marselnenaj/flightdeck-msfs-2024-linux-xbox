@@ -155,6 +155,8 @@ pub fn download(
         let mut count = 0_u64;
         let mut buffer = [0_u8; 128 * 1024];
         let mut last = Instant::now();
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest;
         loop {
             tx::interrupted(cancel)?;
             let n = response.read(&mut buffer)?;
@@ -166,6 +168,7 @@ pub fn download(
                 count <= MAX_DOWNLOAD,
                 "Der Komponentendownload ist unerwartet groß.",
             )?;
+            hasher.update(&buffer[..n]);
             output.write_all(&buffer[..n])?;
             if total.is_some_and(|v| count > v) {
                 total = None;
@@ -181,7 +184,7 @@ pub fn download(
         drop(output);
         tx::interrupted(cancel)?;
         require(
-            tx::digest(&temp)? == expected,
+            hex::encode(hasher.finalize()) == expected,
             "Die Prüfsumme des Downloads stimmt nicht. Die Datei wurde nicht ausgeführt.",
         )?;
         fs::rename(&temp, target)?;
@@ -278,16 +281,34 @@ pub fn extract_reader(reader: impl Read, destination: &Path, cancel: &AtomicBool
     Ok(())
 }
 pub fn extract(archive: &Path, destination: &Path, cancel: &AtomicBool) -> Result<()> {
+    const MAX_EXPANDED: u64 = 4 * 1024 * 1024 * 1024;
     let file = files::open_at(rustix::fs::CWD, archive, false, false)?;
     match archive.extension().and_then(|v| v.to_str()) {
         Some("xz") => extract_reader(
-            lzma_rust2::XzReader::new(BufReader::new(file), false),
+            lzma_rust2::XzReader::new(BufReader::new(file), false).take(MAX_EXPANDED),
             destination,
             cancel,
         ),
-        Some("gz") => extract_reader(flate2::read::GzDecoder::new(file), destination, cancel),
-        _ => extract_reader(file, destination, cancel),
+        Some("gz") => extract_reader(
+            flate2::read::GzDecoder::new(file).take(MAX_EXPANDED),
+            destination,
+            cancel,
+        ),
+        _ => extract_reader(file.take(MAX_EXPANDED), destination, cancel),
+    }?;
+    // Verify post-extraction that no symlink chain resolves outside `destination`.
+    let root_real = destination.canonicalize()?;
+    for entry in tx::walk(destination, cancel)? {
+        if fs::symlink_metadata(&entry)?.is_symlink()
+            && let Ok(resolved) = entry.canonicalize()
+        {
+            require(
+                resolved.starts_with(&root_real),
+                "Das Komponentenarchiv enthält eine unsichere Verknüpfung.",
+            )?;
+        }
     }
+    Ok(())
 }
 pub fn unzip_runner(
     archive: &Path,
@@ -382,6 +403,7 @@ pub fn wine_command(runner: &Path, prefix: &Path) -> Command {
         .env("WINEARCH", "win64")
         .env("WINEESYNC", "0")
         .env("WINEFSYNC", "0")
+        .env("PROTON_NO_NTSYNC", "1")
         .env("WINEDEBUG", "-all")
         .env("WINE_DISABLE_FAST_SYNC", "1")
         .env("WINELOADER", runtime::wine(runner))

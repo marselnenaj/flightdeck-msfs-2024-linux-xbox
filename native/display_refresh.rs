@@ -175,6 +175,18 @@ fn refresh(
         "Installed display refresh dependency unavailable.",
     )?;
     let run = |mode: &str| -> Result<()> {
+        let mut env = crate::wine::environment(prefix, &profile.runner);
+        crate::wine_processes::apply_session_sync(&mut env, prefix);
+        for key in [
+            "WINE_DLL_FILE_MAP",
+            "WINESERVERSOCKET",
+            "WINEPRELOADRESERVE",
+            "WINELOADERNOEXEC",
+            "WINELOADER",
+            "WINEDLLPATH",
+        ] {
+            env.remove(key);
+        }
         let mut command = Command::new(runtime::wine(&profile.runner));
         command
             .arg(&helper)
@@ -188,19 +200,9 @@ fn refresh(
                     .parent()
                     .ok_or(Error::Invalid("Invalid display helper path."))?,
             )
-            .env("WINEPREFIX", prefix)
-            .env("WINEDEBUG", "-all")
+            .env_clear()
+            .envs(env)
             .stdin(Stdio::null());
-        for key in [
-            "WINE_DLL_FILE_MAP",
-            "WINESERVERSOCKET",
-            "WINEPRELOADRESERVE",
-            "WINELOADERNOEXEC",
-            "WINELOADER",
-            "WINEDLLPATH",
-        ] {
-            command.env_remove(key);
-        }
         process::output(&mut command, Duration::from_secs(15), 65536, cancel)?;
         Ok(())
     };

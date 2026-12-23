@@ -29,6 +29,13 @@ The launcher, installer and updater need no Python.
 
 ## What's new
 
+- **0.3.21:** Improves the **Updates** page UX with a 1-click **Download &
+  install update** button for new MSFS versions, clear explanations when MSFS
+  or a pending cloud-save notice disables updates (with a direct **Open Saves**
+  link), an accurate header status pill, live Fenix patch status on Updates,
+  faster default MSFS downloads (`--parallel 16`, up from `4`), and Electron
+  stability flags for Navigraph Hub under Wine/Proton 11.
+  [Details](docs/changelog.md#0321--23-december-2026)
 - **0.3.20:** Fixes Steam MSFS 2024 failing to launch while SayIntentions.AI is
   open (Proton `waitforexitandrun` deadlock): adds `exe.xml` auto-start for
   SayIntentions.AI (with per-app WebView2 registry policy), lets you open and

@@ -2,7 +2,7 @@
 
 [English](known-issues.md) · [Dokumentation](index.md)
 
-Stand: 23. Dezember 2026, veröffentlichter Launcher **0.3.20**.
+Stand: 23. Dezember 2026, veröffentlichter Launcher **0.3.21**.
 Siehe [Änderungsübersicht](changelog.md#0319--19-december-2026).
 
 - **MobiFlight-Einrichtung in 0.3.7:** Die App kann installiert sein, während die

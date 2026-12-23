@@ -81,10 +81,7 @@ fn json_bytes(value: &Value) -> Result<Vec<u8>> {
 fn write(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     directory(path.parent().ok_or(Error::Invalid(INVALID))?)?;
     no_links(path)?;
-    files::atomic(path, data)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    files::open_at(rustix::fs::CWD, path, false, false)?.sync_all()?;
-    Ok(())
+    files::atomic_mode(path, data, mode)
 }
 fn safe_name(name: &str) -> bool {
     files::relative(name) && name.len() <= 1024 && !name.chars().any(char::is_control)
@@ -398,6 +395,7 @@ pub fn launcher_bytes(root: &Path, manager: &str) -> Result<Vec<u8>> {
 /// Quote a path for a double-quoted desktop-entry Exec argument.
 pub fn exec_argument(path: &Path) -> Result<String> {
     let raw = path.to_str().ok_or(Error::Invalid(INVALID))?;
+    require(!raw.chars().any(char::is_control), INVALID)?;
     let mut quoted = String::new();
     for c in raw.chars() {
         match c {
@@ -853,7 +851,7 @@ pub fn managed(root: &Path, arguments: &[std::ffi::OsString]) -> Result<()> {
         // interpreter. Native releases never import the retained Python code.
         require(selected.join("flightdeck/__main__.py").is_file(), INVALID)?;
         let mut command = Command::new("python3");
-        command.args(["-B","-c","import sys,runpy;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('flightdeck',run_name='__main__')"]).arg(&selected).env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+        command.args(["-I","-B","-c","import sys,runpy;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('flightdeck',run_name='__main__')"]).arg(&selected).env_remove("PYTHONHOME").env_remove("PYTHONPATH");
         command
     };
     let management = matches!(

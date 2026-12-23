@@ -105,9 +105,6 @@ impl App {
         if yes(data, "steam_running") {
             content=content.push(self.paragraph(self.tr("Beende Steam vollständig, bevor du den Patch, seine Einstellungen oder die Proton-Zuordnung änderst. Die Fenix-App kann weiterhin geöffnet werden.","Quit Steam completely before changing the patch, its settings or the Proton selection. You can still open the Fenix app.")));
         }
-        if !s(data, "message").is_empty() {
-            content = content.push(self.paragraph(s(data, "message")));
-        }
         if let Some(notice) = self.fenix_autostart_notice(data) {
             content = content.push(notice);
         }
@@ -124,49 +121,55 @@ impl App {
                 ),
             );
         }
-        for (de, en, op, show) in [
+        for (de, en, op, show, primary) in [
             (
                 "Fenix-Patch einrichten",
                 "Set up Fenix patch",
                 "install",
                 !yes(data, "installed"),
-            ),
-            (
-                "Fenix-Patch aktualisieren",
-                "Update Fenix patch",
-                "install",
-                yes(data, "installed") && yes(data, "update_available"),
+                true,
             ),
             (
                 "Fenix-App öffnen",
                 "Open Fenix app",
                 "manager",
                 yes(data, "manager_installed"),
+                yes(data, "installed") && !yes(data, "fenix_installed"),
             ),
             (
                 "Fenix-App reparieren",
                 "Repair Fenix app",
                 "repair",
                 yes(data, "can_repair_installer"),
+                false,
             ),
             (
                 "Fenix öffnen",
                 "Open Fenix",
                 "open",
                 yes(data, "fenix_installed"),
+                false,
             ),
             (
                 "Anzeigen und Autostart einrichten",
                 "Configure displays and autostart",
                 "configure",
                 yes(data, "settings_ready"),
+                yes(data, "fenix_installed") && !yes(data, "configured"),
             ),
-            ("Fenix beenden", "Stop Fenix", "stop", yes(data, "can_stop")),
+            (
+                "Fenix beenden",
+                "Stop Fenix",
+                "stop",
+                yes(data, "can_stop"),
+                true,
+            ),
             (
                 "Fenix-Logs sammeln",
                 "Collect Fenix logs",
                 "logs",
                 yes(data, "installed"),
+                false,
             ),
         ] {
             if show {
@@ -174,7 +177,7 @@ impl App {
                 content = content.push(self.control(
                     self.tr(de, en),
                     self.request(&action).map(|_| Message::Action(action)),
-                    false,
+                    primary,
                 ));
             }
         }

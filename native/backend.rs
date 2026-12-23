@@ -592,7 +592,8 @@ impl Launcher {
         require(
             s.jobs
                 .get(kind)
-                .is_some_and(|v| v["id"] == id && v["state"] == "ready"),
+                .is_some_and(|v| v["id"] == id && v["state"] == "ready")
+                && (kind != "setup" || s.plans.contains_key("setup")),
             "Bitte die ausgewählten Dateien zuerst erneut prüfen.",
         )?;
         if s.active.is_none() {

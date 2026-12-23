@@ -1,5 +1,72 @@
 # Changes and release status
 
+## 0.3.21 — 23 December 2026
+
+- Overhaul **Updates**, **Setup**, **Mods**, **Saves**, and **Diagnostics** UX
+  (`native/ui/src/`, `native/api.rs`, `native/setup.rs`, `native/i18n.rs`):
+  - Add direct 1-click **Download & install update** (`/api/game-update/install`)
+    as a primary accent CTA whenever a newer MSFS version is detected, while
+    preserving rollback safety and a secondary **Check again** action.
+  - Show explicit amber blocker explanations on Updates, Setup, Mods, and
+    Diagnostics whenever MSFS is running, a cloud-save notice needs attention
+    (with a direct **Open Saves** button), cloud sync is active, or another job
+    is running.
+  - Fix hero launch state and top-right status pill when a background job is
+    reserved or an add-on needs recovery (routing directly to **Mods** on
+    incomplete GSX/SayIntentions/Fenix state).
+  - Fetch Fenix status on Overview, Updates, and Steam Setup/Diagnostics; remove
+    duplicate status text and buttons on Steam Fenix; reset scroll position on
+    navigation; trap `Tab` focus behind confirmation dialogs; prevent long
+    notices from clipping `"×"`; fix `"Choose file"` label on SayIntentions
+    installer picker; hide empty automatic-saves box when disabled; add live
+    character-count and clipboard-copy feedback; complete DE/EN translations
+    including `startup_error`.
+- Increase default Xodus streaming download concurrency from `--parallel 4` to
+  `--parallel 16` (`FLIGHTDECK_DOWNLOAD_PARALLEL`, clamped `1..=32`) and speed
+  up runtime polling/downloads (`native/game_install.rs`, `native/steam.rs`,
+  `native/addon_apps.rs`, `native/bootstrap.rs`, `native/fenix_update.rs`,
+  `native/integrity.rs`):
+  - Eliminate Steam VDF/library scanning under the coordinator lock during
+    2-second status polling and avoid snapshot/prefix-swap races via
+    `addon_apps::snapshot_context`.
+  - Reuse a single `/proc` scan per add-on snapshot, compute SHA-256 inline
+    during component/Fenix downloads, and throttle integrity-check progress
+    updates.
+- Unify Wine/Proton synchronization and `wineserver` lifecycle across all
+  add-ons, VR, and Steam sessions (`native/wine.rs`, `native/wine_processes.rs`,
+  `native/vr.rs`, `native/addon_apps.rs`, `native/navigraph.rs`,
+  `native/sayintentions.rs`, `native/steam_session.rs`,
+  `native/steam_companions.rs`, `native/display_refresh.rs`,
+  `native/bootstrap.rs`, `native/cloud_runtime.rs`):
+  - Launch **Navigraph Hub** with Electron stability flags (`--no-sandbox`,
+    `--disable-gpu`, `--disable-features=HideCursorWhileTyping`, #37) and cleanly
+    stop idle `wineserver` when interactive add-ons exit.
+  - Match the live `wineserver` sync mode (stripping stale sync variables) in
+    `taskkill.exe`, `FenixWindowGuard.exe`, `FenixMCDURefresh.exe`, and
+    live-session SayIntentions.AI; align VR `regedit` sync mode and clean up its
+    `wineserver` before launching MSFS; guard Steam launches against any active
+    add-on or lingering idle `wineserver`.
+  - Enforce SayIntentions/GSX/Steam-Fenix completeness guards across all mutating
+    workflows, rebind startup markers after Steam Fenix install/restore, fix
+    SayIntentions `stop` job pause/lease handling, and include SayIntentions in
+    `.NET 4.8` auto-repair.
+- Security and data-safety hardening (`native/setup.rs`, `native/sayintentions.rs`,
+  `native/files.rs`, `native/navigraph.rs`, `native/navigraph/handler.rs`,
+  `native/fenix_logs.rs`, `native/process.rs`, `native/server.rs`,
+  `native/bootstrap.rs`, `native/desktop.rs`, `native/installer.rs`,
+  `native/runtime.rs`, `native/fenix_update.rs`, `native/backend.rs`,
+  `native/game_update.rs`, `tools/src/`):
+  - Prevent rollback/error paths from deleting staged directories containing
+    unrestored user/game data; verify `[dev, ino]` prefix identities on
+    SayIntentions recovery and prune nested `"prior"` records.
+  - Add `files::atomic_mode` (`fchmod` before `renameat`) and `O_NOFOLLOW` +
+    `0600` creation across save backups, logs, runtime scripts, and overlay
+    files; anchor Navigraph and Fenix log reads/writes via directory FDs.
+  - Bound TAR decompression streams against decompression bombs, verify
+    post-extraction symlink containment, harden `Sec-Fetch-Site`, `xdg-open`
+    URL allowlisting, Navigraph callback parsing (`navigraph-url -- %u`),
+    `python3 -I` isolated mode, and Fenix release URL/hash validation.
+
 ## 0.3.20 — 23 December 2026
 
 - Fix Steam MSFS 2024 hanging at launch when **SayIntentions.AI** is open

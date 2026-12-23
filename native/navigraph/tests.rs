@@ -185,9 +185,13 @@ fn handler_entry_quotes_paths_and_lists_both_schemes() {
         handler_bytes(Path::new("/opt/flight deck/$bin"), Path::new("/state")).expect("entry");
     let text = String::from_utf8(bytes).expect("utf-8");
     assert!(
-        text.contains(r#"Exec="/opt/flight deck/\\$bin" --state-dir "/state" navigraph-url %u"#)
+        text.contains(r#"Exec="/opt/flight deck/\\$bin" --state-dir "/state" navigraph-url -- %u"#)
     );
     assert!(text.contains(
         "MimeType=x-scheme-handler/navigraph-desktop;x-scheme-handler/navigraph-traffic-desktop;"
     ));
+    assert!(callback_app("navigraph-desktop://auth?code=ok").is_ok());
+    assert!(callback_app("navigraph-desktop://auth?code=bad value").is_err());
+    assert!(callback_app("navigraph-desktop://auth?code=bad\"quote").is_err());
+    assert!(callback_app("https://example.com").is_err());
 }

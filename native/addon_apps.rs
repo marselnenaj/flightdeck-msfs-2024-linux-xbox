@@ -45,9 +45,12 @@ impl Profile {
         }
         .bind())
     }
+    pub fn steam_root(state: &Path, item: &Installation) -> PathBuf {
+        state.join("steam").join(&item.id).join("addon-apps")
+    }
     pub fn steam(state: &Path, item: Installation) -> Self {
         Self {
-            root: state.join("steam").join(&item.id).join("addon-apps"),
+            root: Self::steam_root(state, &item),
             prefix: item.prefix(),
             game: item.game,
             context: item.context(),
@@ -58,13 +61,15 @@ impl Profile {
         .bind()
     }
     pub fn selected(app: &Launcher) -> Result<Self> {
-        let state = app.lock();
-        if let Some(item) = state.steam.clone() {
+        let (steam, runtime) = {
+            let state = app.lock();
+            (state.steam.clone(), state.runtime.clone())
+        };
+        if let Some(item) = steam {
             Ok(Self::steam(&app.state_dir, item))
         } else {
             Self::xbox(
-                state
-                    .runtime
+                runtime
                     .as_deref()
                     .ok_or(Error::Invalid("Zuerst eine Runtime auswählen."))?,
             )
@@ -405,25 +410,41 @@ pub(crate) fn steam_runner(item: &Installation) -> Result<PathBuf> {
         .ok_or(Error::Invalid(STEAM_RUNNER))
 }
 
-pub(crate) fn job(
+pub(crate) fn snapshot_context(
     app: &Launcher,
     kind: &str,
-    profile: &Profile,
-) -> (bool, bool, bool, serde_json::Value) {
-    let mut s = app.lock();
-    Launcher::poll(&mut s);
-    let playing = if let Some(item) = &profile.item {
-        crate::steam_session::running(item).unwrap_or(true)
-    } else {
-        s.process.is_some() || Launcher::external(&s)
-    };
-    let job = s
-        .jobs
-        .get(kind)
-        .filter(|j| j["runtime_path"] == profile.context)
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
-    (s.active.is_some(), playing, s.closing, job)
+) -> (
+    Result<Profile>,
+    String,
+    (bool, bool, bool, serde_json::Value),
+) {
+    for attempt in 0..2 {
+        let selected = Profile::selected(app);
+        let mut s = app.lock();
+        Launcher::poll(&mut s);
+        let context = Launcher::context(&s);
+        if attempt == 0 && selected.as_ref().is_ok_and(|p| p.context != context) {
+            continue;
+        }
+        let state = if let Ok(profile) = &selected {
+            let playing = if let Some(item) = &profile.item {
+                crate::steam_session::running(item).unwrap_or(true)
+            } else {
+                s.process.is_some() || Launcher::external(&s)
+            };
+            let job = s
+                .jobs
+                .get(kind)
+                .filter(|j| j["runtime_path"] == profile.context)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            (s.active.is_some(), playing, s.closing, job)
+        } else {
+            (false, false, false, serde_json::Value::Null)
+        };
+        return (selected, context, state);
+    }
+    unreachable!()
 }
 
 pub(crate) fn validate(root: &Path) -> Result<()> {
@@ -431,6 +452,10 @@ pub(crate) fn validate(root: &Path) -> Result<()> {
     require(
         gsx::complete(root),
         "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
+    require(
+        crate::sayintentions::complete(root),
+        "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
     )?;
     if files::exists(&root.join(fenix::MARKER)) {
         require(
@@ -476,6 +501,7 @@ pub(crate) fn interactive(
             {
                 let since = quiet.get_or_insert_with(Instant::now);
                 if since.elapsed() >= Duration::from_millis(1500) {
+                    profile.stop(names)?;
                     return require(code.success(), failure);
                 }
             } else {

@@ -109,6 +109,78 @@ fn long_release_notes_scroll_inside_their_panel() {
 }
 
 #[test]
+fn updates_page_offers_one_click_game_install_and_explains_disabled_states()
+-> Result<(), Box<dyn std::error::Error>> {
+    let make_app = || {
+        let mut app = common::localized_fixture(Language::En);
+        app.page = Page::Updates;
+        app.snapshot.insert(
+            "game-update",
+            json!({
+                "available": true,
+                "installed_version": "1.9.24.0",
+                "latest_version": "1.9.37.0",
+                "update_available": true,
+                "can_check": true,
+                "can_start": false,
+                "can_repair": true,
+                "auth_required": false,
+                "background_current": true,
+                "integrity": {"available": true, "can_check": true, "result": null}
+            }),
+        );
+        app
+    };
+
+    let app = make_app();
+    let req = app
+        .request(&flightdeck_ui::Action::Game("install"))
+        .expect("one-click install enabled when update is available and idle");
+    assert_eq!(req.path, "game-update/install");
+
+    let mut ui = iced_test::Simulator::with_size(settings(), Size::new(1280.0, 1800.0), app.view());
+    ui.click("Download & install update")?;
+    assert!(matches!(
+        ui.into_messages().next(),
+        Some(Message::Action(flightdeck_ui::Action::Game("install")))
+    ));
+
+    // When MSFS is running, explain why update buttons are disabled and reflect it in the header.
+    let mut running = make_app();
+    running.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("running");
+    assert!(
+        running
+            .request(&flightdeck_ui::Action::Game("install"))
+            .is_none()
+    );
+    let mut ui =
+        iced_test::Simulator::with_size(settings(), Size::new(1280.0, 1800.0), running.view());
+    ui.find("Simulator running")?;
+    ui.find(
+        "MSFS is currently running. Close the simulator to start game updates or file checks.",
+    )?;
+    drop(ui);
+
+    // When a cloud-save notice blocks updates, explain why and offer a direct button to Saves.
+    let mut attention = make_app();
+    attention.snapshot.get_mut("status").expect("status")["cloud"]["state"] = json!("attention");
+    assert!(
+        attention
+            .request(&flightdeck_ui::Action::Game("install"))
+            .is_none()
+    );
+    let mut ui =
+        iced_test::Simulator::with_size(settings(), Size::new(1280.0, 1800.0), attention.view());
+    ui.find("A cloud-save notice needs your attention. Open Saves before starting game updates or repairs.")?;
+    ui.click("Open Saves")?;
+    assert!(matches!(
+        ui.into_messages().next(),
+        Some(Message::Navigate(Page::Saves))
+    ));
+    Ok(())
+}
+
+#[test]
 #[ignore = "Explicit native update screenshot capture into build/native-ui"]
 fn capture_update_states() -> Result<(), Box<dyn std::error::Error>> {
     let directory =

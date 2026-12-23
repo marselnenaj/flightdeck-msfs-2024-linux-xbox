@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -398,12 +398,12 @@ pub fn refresh_with(root: &Path, native: &Path, lock: &Value) -> Result<bool> {
         }
         for name in new_scripts.keys() {
             let path = root.join("tools").join(name);
-            files::atomic(
+            files::atomic_mode(
                 &path,
                 resources::asset(&format!("scripts/runtime/{name}"))
                     .ok_or(Error::Invalid("Ein Startskript fehlt."))?,
+                0o700,
             )?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
         }
         record["artifacts"] = json!({"format":1,"files":new,"features":lock["native"]["features"],"cli_features":lock["native"]["cli_features"],"native_archive_sha256":lock["native"]["archive_sha256"]});
         if !new_scripts.is_empty() {

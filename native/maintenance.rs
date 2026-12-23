@@ -174,6 +174,14 @@ fn reset_sources(root: &Path) -> Result<BTreeMap<&'static str, (PathBuf, String)
         !files::exists(&root.join(crate::fenix::MARKER)),
         "Stelle unter Mods zuerst den ursprünglichen Fenix-Zustand wieder her. Danach kannst du die Spielumgebung zurücksetzen.",
     )?;
+    require(
+        crate::gsx::complete(root),
+        "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
+    require(
+        crate::sayintentions::complete(root),
+        "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
     files::directory(&root.join("local"), false)?;
     let system = tx::prefix_system32(&root.join("local/msfs-prefix"))?;
     let record: Value = files::json(&root.join("private/import-manifest.json"), 2 * 1024 * 1024)?;

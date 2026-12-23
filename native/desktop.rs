@@ -437,6 +437,7 @@ pub fn installed_handoff(
         let output = process::output(
             Command::new("python3")
                 .args([
+                    "-I",
                     "-B",
                     "-c",
                     "from flightdeck.desktop import release_identity; print(release_identity())",
@@ -461,7 +462,7 @@ pub fn installed_handoff(
         } else {
             let mut command = Command::new("python3");
             command
-                .args(["-B", "-m", "flightdeck"])
+                .args(["-I", "-B", "-m", "flightdeck"])
                 .env_remove("PYTHONHOME")
                 .env_remove("PYTHONPATH");
             command

@@ -444,6 +444,8 @@ pub fn install(ctx: &Context, plan: &Value) -> Result<PathBuf> {
     if result.is_err() {
         if swapped {
             tx::exchange(&previous, &game.path(root))?;
+        } else if files::exists(&previous) {
+            let _ = fs::remove_file(&previous);
         }
         if let Some(value) = old_record {
             files::atomic_json(&record, &value)?;

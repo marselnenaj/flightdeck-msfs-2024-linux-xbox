@@ -97,7 +97,8 @@ pub fn regular_members(
     let malformed = |_| Failure("Archive is malformed or truncated".into());
     let mut contents = Members::new();
     let mut total = 0u64;
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(data));
+    let mut archive =
+        tar::Archive::new(flate2::read::GzDecoder::new(data).take(total_max + 4 * 1024 * 1024));
     for entry in archive.entries().map_err(malformed)? {
         let mut entry = entry.map_err(malformed)?;
         let name = String::from_utf8(entry.path_bytes().into_owned()).map_err(|_| {

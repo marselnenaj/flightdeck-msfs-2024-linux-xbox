@@ -5,6 +5,18 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.21** (23 December 2026) — Overhaul the **Updates** page UX (1-click
+  **Download & install update** CTA, clear blocker banners with direct **Open
+  Saves** links across Updates/Setup/Mods/Diagnostics, accurate status pills and
+  hero states during active work, scroll reset on page navigation, and full
+  DE/EN localization), speed up MSFS streaming downloads (`--parallel 16`,
+  `FLIGHTDECK_DOWNLOAD_PARALLEL=1..=32`) and Steam status polling (no VDF scans
+  under the coordinator lock, inline download hashing, single `/proc` scan per
+  snapshot), pass Electron stability flags to Navigraph Hub (#37), unify
+  Wine/Proton sync & `wineserver` cleanup across all add-ons/VR/Steam
+  companions, and harden security & rollback safety across prefix recovery,
+  fd-anchored file/log writes, TAR decompression limits, and callback/URL
+  validation.
 - **0.3.20** (23 December 2026) — Fix Steam MSFS 2024 hanging on Proton
   `waitforexitandrun` when using SayIntentions.AI: add `exe.xml` auto-start
   support for SayIntentions.AI (with per-app WebView2 policy), allow opening

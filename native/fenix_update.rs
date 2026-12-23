@@ -143,6 +143,8 @@ pub fn download(release: &Value, target: &Path, ctx: &Context) -> Result<PathBuf
         let mut received = 0u64;
         let mut buffer = [0; 128 * 1024];
         let mut last = Instant::now();
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest;
         loop {
             tx::interrupted(&ctx.cancel)?;
             let n = response
@@ -153,6 +155,7 @@ pub fn download(release: &Value, target: &Path, ctx: &Context) -> Result<PathBuf
             }
             received += n as u64;
             require(received <= size, INVALID)?;
+            hasher.update(&buffer[..n]);
             out.write_all(&buffer[..n])?;
             if last.elapsed() >= Duration::from_millis(500) {
                 ctx.update(json!({"transfer":{"kind":"fenix","received_bytes":received,"total_bytes":size}}));
@@ -160,7 +163,10 @@ pub fn download(release: &Value, target: &Path, ctx: &Context) -> Result<PathBuf
             }
         }
         out.sync_all()?;
-        require(received == size && tx::digest(&temp)? == hash, INVALID)?;
+        require(
+            received == size && hex::encode(hasher.finalize()) == hash,
+            INVALID,
+        )?;
         tx::interrupted(&ctx.cancel)?;
         fs::rename(&temp, target)?;
         files::directory(parent, true)?.sync_all()?;
@@ -422,6 +428,12 @@ pub fn selected(ctx: &Context) -> Result<Value> {
     {
         selected = candidate;
     }
+    let release_url = string(&selected["release"], "url")?;
+    require(
+        launcher_update::safe_url(release_url)
+            && files::hex_digest(string(&selected["release"], "sha256")?),
+        "Ungültige Fenix-Release-Quelle.",
+    )?;
     Ok(selected)
 }
 

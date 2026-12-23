@@ -390,12 +390,8 @@ fn open(ctx: &Context, profile: &Profile) -> Result<()> {
     )
 }
 pub fn snapshot(app: &Launcher) -> Value {
-    let selected = Profile::selected(app);
-    let context = Launcher::context(&app.lock());
-    let (busy, playing, closing, job) = selected
-        .as_ref()
-        .map(|p| addon_apps::job(app, "orbx", p))
-        .unwrap_or((false, false, false, Value::Null));
+    let (selected, context, (busy, playing, closing, job)) =
+        addon_apps::snapshot_context(app, "orbx");
     let mut value = json!({"state":"unavailable","runtime_path":context,"installed":false,"configured":false,"settings_found":false,"running":false,"worker_busy":false,"idle":false,"can_change":false,"can_stop":false,"verified_in_simulator":false,"job":job,"message":""});
     if let Ok(profile) = &selected {
         value["profile_token"] = json!(profile.revision);
@@ -411,7 +407,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             let directory = manager(prefix)?;
             let processes = wine_processes::Processes::new(prefix)?;
             let running = processes.any(Some(PROCESSES));
-            let idle = wine_processes::idle(prefix).is_ok();
+            let idle = !processes.any(None);
             value["state"] = json!("available");
             value["game"] = json!(profile.game.id());
             value["installed"] = json!(directory.is_some());

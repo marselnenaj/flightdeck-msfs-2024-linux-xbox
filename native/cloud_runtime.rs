@@ -331,6 +331,8 @@ impl Client {
             ("WINEARCH", "win64"),
             ("WINEESYNC", "0"),
             ("WINEFSYNC", "0"),
+            ("PROTON_NO_NTSYNC", "1"),
+            ("WINE_DISABLE_FAST_SYNC", "1"),
             ("WINEDEBUG", "-all"),
             ("XODUS_LOG", "off"),
             ("RUST_LOG", "off"),

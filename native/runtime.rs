@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
 pub fn validate(value: &str) -> Result<PathBuf> {
@@ -132,12 +132,18 @@ pub fn checks(root: Option<&Path>) -> Vec<Value> {
                 "GSX-Einrichtung",
                 "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
             ),
+            (
+                "sayintentions-setup.json",
+                "sayintentions_setup",
+                "SayIntentions.AI",
+                "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+            ),
         ] {
             let path = root.join("private").join(name);
             if files::exists(&path) {
                 let complete = value(&path).is_ok_and(|v| {
                     v["state"]
-                        == if id == "gsx_setup" {
+                        == if id == "gsx_setup" || id == "sayintentions_setup" {
                             "ready"
                         } else {
                             "installed"
@@ -604,8 +610,9 @@ pub fn backup(root: &Path, allow_empty: bool) -> Result<Value> {
             let mut out = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
+                .mode(0o600)
+                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
                 .open(&target)?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
             let mut hash = sha2::Sha256::default();
             use sha2::Digest;
             let mut buffer = [0_u8; 65536];

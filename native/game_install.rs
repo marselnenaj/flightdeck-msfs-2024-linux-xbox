@@ -14,6 +14,23 @@ use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
+const DEFAULT_DOWNLOAD_PARALLEL: usize = 16;
+const MAX_DOWNLOAD_PARALLEL: usize = 32;
+
+fn parse_download_parallel(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|value| value.clamp(1, MAX_DOWNLOAD_PARALLEL))
+        .unwrap_or(DEFAULT_DOWNLOAD_PARALLEL)
+}
+
+fn download_parallel() -> usize {
+    parse_download_parallel(
+        std::env::var("FLIGHTDECK_DOWNLOAD_PARALLEL")
+            .ok()
+            .as_deref(),
+    )
+}
+
 pub fn verify_cli(cli: &Path, expected: &str) -> Result<PathBuf> {
     require(
         cli.is_absolute()
@@ -296,7 +313,7 @@ pub fn download(request: Request<'_>, ctx: &Context) -> Result<PathBuf> {
         "--market".into(),
         request.market.into(),
         "--parallel".into(),
-        "4".into(),
+        download_parallel().to_string(),
     ];
     if resume {
         args.push("--resume-files".into());
@@ -415,5 +432,13 @@ mod tests {
         assert!(disable_webkit_dmabuf(true, None));
         assert!(!disable_webkit_dmabuf(false, None));
         assert!(!disable_webkit_dmabuf(true, Some(OsStr::new("0"))));
+    }
+    #[test]
+    fn download_parallelism_defaults_to_16_and_clamps_bounds() {
+        assert_eq!(parse_download_parallel(None), 16);
+        assert_eq!(parse_download_parallel(Some("invalid")), 16);
+        assert_eq!(parse_download_parallel(Some("0")), 1);
+        assert_eq!(parse_download_parallel(Some("24")), 24);
+        assert_eq!(parse_download_parallel(Some("999")), 32);
     }
 }

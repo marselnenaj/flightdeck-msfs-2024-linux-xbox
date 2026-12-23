@@ -38,15 +38,24 @@ impl App {
         ])
     }
     pub(crate) fn refresh(&mut self) -> Task<Message> {
+        self.refresh_inner(false)
+    }
+    fn refresh_inner(&mut self, reset_scroll: bool) -> Task<Message> {
+        let scroll = || {
+            iced::widget::operation::scroll_to(
+                iced::widget::Id::new("main-scroll"),
+                scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
+            )
+        };
         if self.polling || self.pending || self.restarting {
-            return Task::none();
+            return if reset_scroll { scroll() } else { Task::none() };
         }
         if self.reconnect
             && let Some(connector) = self.connector.clone()
         {
             self.polling = true;
             let generation = self.generation;
-            return Task::perform(
+            let reconnect = Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || connector())
                         .await
@@ -54,9 +63,14 @@ impl App {
                 },
                 move |result| Message::Reconnected(generation, result),
             );
+            return if reset_scroll {
+                Task::batch([scroll(), reconnect])
+            } else {
+                reconnect
+            };
         }
         let Some(client) = self.client.clone() else {
-            return Task::none();
+            return if reset_scroll { scroll() } else { Task::none() };
         };
         self.polling = true;
         let generation = self.generation;
@@ -66,16 +80,19 @@ impl App {
         self.poll_count = self.poll_count.wrapping_add(1);
         let mut keys = vec!["setup", "launcher-update", "installations"];
         match self.page {
-            Page::Overview => keys.push("game-update"),
+            Page::Overview => keys.extend(["game-update", "fenix"]),
             Page::Setup => {
                 keys.extend(["proton", "maintenance"]);
+                if self.is_steam() {
+                    keys.push("fenix");
+                }
                 for key in ["proton/discover", "setup/discover"] {
                     if !self.discoveries.contains_key(key) {
                         keys.push(key);
                     }
                 }
             }
-            Page::Updates => keys.push("game-update"),
+            Page::Updates => keys.extend(["game-update", "fenix"]),
             Page::Saves => keys.push("cloud-saves"),
             Page::Mods => {
                 keys.extend([
@@ -97,16 +114,24 @@ impl App {
             Page::Credits => {}
             Page::Diagnostics => {
                 keys.push("store-check");
+                if self.is_steam() {
+                    keys.push("fenix");
+                }
                 if heavy || !self.snapshot.contains_key("diagnostics") {
                     keys.extend(["diagnostics", "problem-reports"]);
                 }
             }
         }
-        let (task, handle) = Task::perform(
+        let poll = Task::perform(
             async move { client.poll(language, keys).await },
             move |result| Message::Loaded(generation, result),
-        )
-        .abortable();
+        );
+        let combined = if reset_scroll {
+            Task::batch([scroll(), poll])
+        } else {
+            poll
+        };
+        let (task, handle) = combined.abortable();
         self.poll_task = Some(handle.abort_on_drop());
         task
     }
@@ -176,6 +201,7 @@ impl App {
                     | Message::Navigate(_)
                     | Message::Toggle(_)
                     | Message::Language(_)
+                    | Message::Focus(_)
             )
         {
             return Task::none();
@@ -490,7 +516,7 @@ impl App {
                     self.polling = false;
                     self.poll_task = None;
                 }
-                return self.refresh();
+                return self.refresh_inner(true);
             }
             Message::Toggle(section) => {
                 if !self.expanded.remove(&section) {
@@ -636,11 +662,19 @@ impl App {
             }
             Message::CopyReport => {
                 if let Some(report) = self.report_text() {
+                    self.notice = Some(
+                        self.tr("In die Zwischenablage kopiert.", "Copied to clipboard.")
+                            .into(),
+                    );
                     return iced::clipboard::write(report);
                 }
             }
             Message::CopyDiagnostics => {
                 if let Some(report) = self.diagnostics_text() {
+                    self.notice = Some(
+                        self.tr("In die Zwischenablage kopiert.", "Copied to clipboard.")
+                            .into(),
+                    );
                     return iced::clipboard::write(report);
                 }
             }
@@ -862,12 +896,12 @@ async fn open_url(url: String) -> Result<Option<String>, String> {
             .status(),
     )
     .await
-    .map_err(|_| "Browser did not respond".to_string())?
+    .map_err(|_| "Der Browser antwortet nicht.".to_string())?
     .map_err(|e| e.to_string())?;
     if status.success() {
         Ok(None)
     } else {
-        Err("Could not open the browser".into())
+        Err("Der Browser konnte nicht geöffnet werden.".into())
     }
 }
 

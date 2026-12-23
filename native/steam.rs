@@ -18,11 +18,12 @@ pub fn status(app: &Launcher) -> Value {
         return json!({});
     };
     let mut game = steam_session::status(&mut s, &app.state_dir);
-    let addon_root = crate::addon_apps::Profile::steam(&app.state_dir, item.clone()).root;
+    let addon_root = crate::addon_apps::Profile::steam_root(&app.state_dir, &item);
     let gsx_complete = crate::gsx::complete(&addon_root);
     let si_complete = crate::sayintentions::complete(&addon_root);
+    let fenix_complete = steam_fenix::complete(&item);
     let installed = item.validate().is_ok();
-    let available = installed && gsx_complete && si_complete;
+    let available = installed && gsx_complete && si_complete && fenix_complete;
     if !gsx_complete {
         game["can_start"] = json!(false);
         game["message"] =
@@ -31,6 +32,11 @@ pub fn status(app: &Launcher) -> Value {
         game["can_start"] = json!(false);
         game["message"] =
             json!("Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.");
+    } else if !fenix_complete {
+        game["can_start"] = json!(false);
+        game["message"] = json!(
+            "Fenix setup is incomplete. Restore or finish it in Flightdeck before starting MSFS."
+        );
     }
     let mut checks = json!([{"id":"steam","label":"Steam-Installation","ok":installed,"detail":if installed{"Vorhanden"}else{"Bibliothek getrennt oder Installation verschoben. Erneut suchen."}}]);
     if !gsx_complete && let Some(rows) = checks.as_array_mut() {
@@ -38,6 +44,9 @@ pub fn status(app: &Launcher) -> Value {
     }
     if !si_complete && let Some(rows) = checks.as_array_mut() {
         rows.push(json!({"id":"sayintentions","label":"SayIntentions.AI","ok":false,"detail":"Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen."}));
+    }
+    if !fenix_complete && let Some(rows) = checks.as_array_mut() {
+        rows.push(json!({"id":"fenix_setup","label":"Fenix-Linux-Patch","ok":false,"detail":"Fenix-Einrichtung unvollständig. Unter Mods reparieren oder wiederherstellen."}));
     }
     json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":true,"path":item.context(),"ready":available,"checks":checks,"game_id":item.game.id(),"game_name":item.game.name(),"source":"steam","installation_id":item.id,"installation_name":item.label(),"game_path":item.game_path(),"prefix":item.prefix(),"needs_first_launch":!item.prefix().join("system.reg").is_file(),"steam_client":match item.source{Source::Steam{client,..}=>Some(client),_=>None}},"versions":{},"capabilities":{"launch":true,"steam":true,"fenix":true,"xbox_setup":false,"xbox_cloud":false,"game_updates":"steam","graphics":"steam","vr":"steam"},"graphics":{"available":false},"vr":{"available":false,"mode":"off"},"game":game,"saves":{"available":false,"can_backup":false,"managed_by":"steam"},"setup":{"busy":s.active.is_some()},"cloud":{"enabled":false,"state":"idle","message":"Synchronisierung wird vom Spiel und Steam verwaltet."},"support":{"level":"beta","cloud_saves":false,"cloud_sync":"platform","automatic_cloud_sync":false}})
 }

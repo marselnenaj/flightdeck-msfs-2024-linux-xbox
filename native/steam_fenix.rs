@@ -260,6 +260,17 @@ pub(crate) fn companion_profile(
         private,
     })
 }
+pub fn complete(item: &Installation) -> bool {
+    let Ok(target) = item.target() else {
+        return true;
+    };
+    let marker = target.marker();
+    if !files::exists(&marker) {
+        return true;
+    }
+    crate::runtime::value(&marker)
+        .is_ok_and(|v| matches!(v["state"].as_str(), Some("installed" | "restored")))
+}
 pub fn snapshot(app: &Launcher) -> Value {
     let (item, busy, job, patch_update, candidate) = {
         let s = app.lock();
@@ -642,6 +653,15 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
         .clone()
         .ok_or(Error::Invalid("Keine Steam-Installation ausgewählt."))?;
     item.validate()?;
+    let addon_root = crate::addon_apps::Profile::steam_root(&app.state_dir, &item);
+    require(
+        crate::gsx::complete(&addon_root),
+        "Die GSX-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
+    require(
+        crate::sayintentions::complete(&addon_root),
+        "Die SayIntentions-Einrichtung ist unvollständig. Unter Mods wiederherstellen.",
+    )?;
     if [
         "install",
         "restore",
@@ -684,9 +704,20 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
             if ["installer","manager","open","repair"].contains(&operation.as_str()) {
                 windows_app(ctx,&item,&system,&operation,body["installer_path"].as_str())?;
             }else{
+                let before_id = if matches!(operation.as_str(), "install" | "restore") {
+                    crate::fenix::identity(&item.prefix()).ok()
+                } else {
+                    None
+                };
                 let result=perform(&system,&item,&operation,&payload,None,&|message|{ctx.progress(message);Ok(())});
                 if let Err(error)=&result{eprintln!("Steam Fenix operation failed: {}",error.to_string().chars().take(8192).collect::<String>());}
                 result.map_err(map_error)?;
+                if let Some(old_id) = before_id
+                    && crate::fenix::identity(&item.prefix()).ok().as_ref() != Some(&old_id)
+                {
+                    let profile = crate::addon_apps::Profile::steam(&ctx.launcher.state_dir, item.clone());
+                    let _ = profile.rebind_startups(old_id);
+                }
                 if let Some(release_record)=pending_release {
                     let evidence=ctx.launcher.state_dir.join("steam").join(&item.id).join("private");
                     files::private_dir(&evidence)?;

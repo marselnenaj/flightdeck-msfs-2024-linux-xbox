@@ -394,6 +394,14 @@ impl App {
                         "game-update/check",
                         ready && idle && yes(data, "can_check") && !yes(data, "auth_required"),
                     ),
+                    "install" => (
+                        "game-update/install",
+                        ready
+                            && idle
+                            && yes(data, "can_check")
+                            && !yes(data, "auth_required")
+                            && yes(data, "update_available"),
+                    ),
                     "sign-in" => {
                         body = json!({"sign_in":true});
                         (

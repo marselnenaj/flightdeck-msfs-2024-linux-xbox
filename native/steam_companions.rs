@@ -97,11 +97,13 @@ impl Session {
                 && wine_processes::Processes::new(&profile.prefix)
                     .is_ok_and(|p| !p.any(Some(&["fenixwindowguard.exe"])))
             {
+                let mut env = wine::environment(&profile.prefix, &profile.runner);
+                wine_processes::apply_session_sync(&mut env, &profile.prefix);
                 let mut command = Command::new(crate::runtime::wine(&profile.runner));
                 command
                     .arg(helper)
                     .env_clear()
-                    .envs(wine::environment(&profile.prefix, &profile.runner))
+                    .envs(env)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null());

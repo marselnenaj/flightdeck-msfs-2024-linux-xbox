@@ -200,28 +200,43 @@ pub fn output_status(
 /// before it is kept once, as `<name>.1`.
 pub const LOG_MAXIMUM: u64 = 8 * 1024 * 1024;
 pub fn log(path: &Path) -> Result<File> {
-    if std::fs::symlink_metadata(path).is_ok_and(|info| {
-        info.is_file()
-            && info.uid() == crate::files::uid()
-            && info.nlink() == 1
-            && info.len() > LOG_MAXIMUM
-    }) {
-        let mut previous = path.as_os_str().to_owned();
-        previous.push(".1");
-        // A log that cannot be set aside is appended to as before.
-        let _ = std::fs::rename(path, previous);
+    let parent_path = path
+        .parent()
+        .ok_or(Error::Invalid("Die Protokolldatei ist ungültig."))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && !n.contains('/') && *n != "." && *n != "..")
+        .ok_or(Error::Invalid("Die Protokolldatei ist ungültig."))?;
+    let parent = crate::files::directory(parent_path, false)?;
+    if let Ok(stat) = rustix::fs::statat(&parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+        && (stat.st_mode & 0o170000) == 0o100000
+        && stat.st_uid == crate::files::uid()
+        && stat.st_nlink == 1
+        && stat.st_size as u64 > LOG_MAXIMUM
+    {
+        let previous = format!("{name}.1");
+        let _ = rustix::fs::renameat(&parent, name, &parent, &previous);
     }
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)?;
+    let file = File::from(rustix::fs::openat(
+        &parent,
+        name,
+        rustix::fs::OFlags::WRONLY
+            | rustix::fs::OFlags::CREATE
+            | rustix::fs::OFlags::APPEND
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::NONBLOCK
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::from_raw_mode(0o600),
+    )?);
     let info = file.metadata()?;
     require(
         info.is_file() && info.uid() == crate::files::uid() && info.nlink() == 1,
         "Die Protokolldatei ist ungültig.",
     )?;
+    if info.mode() & 0o077 != 0 {
+        rustix::fs::fchmod(&file, rustix::fs::Mode::from_raw_mode(0o600))?;
+    }
     Ok(file)
 }
 pub fn which(name: &str) -> Option<PathBuf> {
@@ -230,6 +245,12 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file() && p.metadata().is_ok_and(|m| m.mode() & 0o111 != 0))
 }
 pub fn open_uri(uri: &str) -> Result<()> {
+    let parsed =
+        reqwest::Url::parse(uri).map_err(|_| Error::Invalid("Ungültiger Link zum Öffnen."))?;
+    require(
+        matches!(parsed.scheme(), "http" | "https" | "file") && !uri.chars().any(char::is_control),
+        "Ungültiger Link zum Öffnen.",
+    )?;
     let program = which("xdg-open").ok_or(Error::Invalid("Kein Linux-Ordneröffner verfügbar. Bitte xdg-utils installieren und Flightdeck in der grafischen Sitzung öffnen."))?;
     let mut child = spawn(
         Command::new(program)

@@ -34,19 +34,14 @@ impl App {
                 .as_str()
                 .filter(|s| !s.is_empty())
         }) {
+            let mut banner = row![label(notice, 14.0, Weight::Normal, INK).width(Length::Fill)]
+                .spacing(12)
+                .align_y(alignment::Vertical::Center);
+            if self.notice.is_some() {
+                banner = banner.push(button("×").on_press(Message::Dismiss));
+            }
             main = main
-                .push(
-                    container(
-                        row![
-                            label(notice, 14.0, Weight::Normal, INK),
-                            Space::new().width(Length::Fill),
-                            button("×").on_press(Message::Dismiss)
-                        ]
-                        .spacing(12),
-                    )
-                    .padding(14)
-                    .style(card_style),
-                )
+                .push(container(banner).padding(14).style(card_style))
                 .push(Space::new().height(15));
         }
         if self.page != Page::Setup
@@ -82,6 +77,7 @@ impl App {
             })
             .width(Length::Fill);
         let scroll = scrollable(content)
+            .id(iced::widget::Id::new("main-scroll"))
             .height(Length::Fill)
             .width(Length::Fill)
             .direction(scrollable::Direction::Vertical(
@@ -395,9 +391,13 @@ impl App {
                 radius: 6.0.into(),
             },
         });
+        let running = self.online && !self.stopped();
+        let working = self.online
+            && !running
+            && (self.reserved() || s(&self.status()["cloud"], "state") == "syncing");
         let status = row![
             icon(
-                if attention || !self.online {
+                if attention || !self.online || working {
                     "info"
                 } else {
                     "check-circle"
@@ -405,7 +405,7 @@ impl App {
                 25.0,
                 if attention {
                     iced::color!(0xf2cb78)
-                } else if self.online {
+                } else if running || self.online {
                     self.edition.accent()
                 } else {
                     MUTED
@@ -414,6 +414,10 @@ impl App {
             label(
                 if attention {
                     self.tr("Hinweis beachten", "Action needed")
+                } else if running {
+                    self.tr("Simulator läuft", "Simulator running")
+                } else if working {
+                    self.tr("Vorgang läuft …", "Working …")
                 } else if self.online {
                     self.tr("Flightdeck bereit", "Flightdeck ready")
                 } else {
@@ -443,9 +447,8 @@ impl App {
             ]
             .align_y(alignment::Vertical::Center),
         )
-        .height(55)
         .align_y(alignment::Vertical::Center)
-        .padding([0, if compact { 0 } else { 10 }])
+        .padding([4, if compact { 0 } else { 10 }])
         .into()
     }
 
@@ -705,10 +708,20 @@ impl App {
             Space::new().height(28),
             row![
                 icon(
-                    if warning { "info" } else { "check-circle" },
+                    if warning
+                        || !self.online
+                        || self.reserved()
+                        || !yes(&self.status()["runtime"], "ready")
+                    {
+                        "info"
+                    } else {
+                        "check-circle"
+                    },
                     28.0,
                     if warning {
                         iced::color!(0xf2cb78)
+                    } else if !self.online {
+                        MUTED
                     } else {
                         accent
                     }

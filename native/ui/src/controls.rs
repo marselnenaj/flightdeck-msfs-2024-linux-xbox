@@ -213,7 +213,7 @@ impl App {
                 | Proton
                 | MaintenanceStart
                 | Launcher("install" | "restart")
-                | Game("start" | "sign-in")
+                | Game("install" | "start" | "sign-in")
                 | Fenix("install" | "migrate" | "configure")
                 | Gsx("prepare" | "configure")
                 | Navigraph("install-hub" | "configure")
@@ -259,7 +259,10 @@ impl App {
             .spacing(10);
         if let Some(action) = pick {
             line = line.push(self.action(
-                if matches!(action, FenixPick("installer") | NavigraphPick(_)) {
+                if matches!(
+                    action,
+                    FenixPick("installer") | NavigraphPick(_) | SayIntentionsPick
+                ) {
                     "Datei wählen"
                 } else {
                     "Ordner wählen"
@@ -512,12 +515,8 @@ impl App {
                     ]
                 ),
                 row![
-                    button(self.tr("Bestätigen", "Confirm"))
-                        .on_press(Message::Confirm)
-                        .padding(12),
-                    button(self.tr("Abbrechen", "Cancel"))
-                        .on_press(Message::CancelConfirm)
-                        .padding(12)
+                    self.control("Bestätigen", Some(Message::Confirm), true),
+                    self.control("Abbrechen", Some(Message::CancelConfirm), false)
                 ]
                 .spacing(12)
             ]
