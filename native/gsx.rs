@@ -779,7 +779,7 @@ pub fn snapshot(app: &Launcher) -> Value {
                 });
             }
             let processes = if prefix.exists() {
-                Some(wine_processes::Processes::new(&prefix)?)
+                Some(wine_processes::snapshot(&prefix)?)
             } else {
                 None
             };

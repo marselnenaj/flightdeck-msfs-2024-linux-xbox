@@ -415,6 +415,13 @@ fn idle_polling_slows_down_but_work_and_reconnect_stay_responsive() {
     app.snapshot.get_mut("status").expect("status")["setup"]["busy"] = json!(true);
     assert_eq!(app.poll_interval(), Duration::from_secs(2));
     app = fixture();
+    app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("running");
+    assert_eq!(app.poll_interval(), Duration::from_secs(10));
+    app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("starting");
+    assert_eq!(app.poll_interval(), Duration::from_secs(2));
+    app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("stopping");
+    assert_eq!(app.poll_interval(), Duration::from_secs(2));
+    app = fixture();
     app.online = false;
     assert_eq!(app.poll_interval(), Duration::from_secs(2));
 }

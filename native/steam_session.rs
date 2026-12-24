@@ -86,6 +86,14 @@ pub fn running(item: &Installation) -> Result<bool> {
     let name = item.game.executable().to_lowercase();
     Ok(wine_processes::Processes::new(&prefix)?.any(Some(&[&name])))
 }
+pub fn snapshot_running(item: &Installation) -> Result<bool> {
+    let prefix = item.prefix();
+    if !prefix.exists() {
+        return Ok(false);
+    }
+    let name = item.game.executable().to_lowercase();
+    Ok(wine_processes::snapshot(&prefix)?.any(Some(&[&name])))
+}
 pub fn command(item: &Installation, open_only: bool) -> Result<Command> {
     let Source::Steam {
         client, ref root, ..

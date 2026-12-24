@@ -1,5 +1,35 @@
 # Changes and release status
 
+## 0.3.24 — 24 December 2026
+
+- Eliminate periodic in-flight FPS drops and background `/proc` / `system.reg`
+  polling contention while MSFS is running (`native/steam_companions.rs`,
+  `native/display_refresh.rs`, `native/fenix_autostart.rs`,
+  `native/wine_processes.rs`, `native/addon_apps.rs`, `native/framework.rs`,
+  `native/sayintentions.rs`, `native/ui/src/controller.rs`):
+  - Retain the running simulator's `pidfd` in `steam_companions` so liveness
+    checks use O(1) `poll()` instead of scanning `/proc/*/environ` 4 times per
+    second (which acquires the simulator's kernel `mm->mmap_lock` during
+    flight), re-scanning `/proc` only if the tracked `pidfd` exits.
+  - Once `display_refresh` finishes its one-time MCDU startup refresh for a
+    Fenix display process, verify only that PID's start time instead of
+    rescanning `/proc/*/environ`, `/proc/*/fd`, and `/proc/*/net/tcp` every
+    second for the rest of the flight.
+  - Back off `fenix_autostart::Watch` from 2s to 5s (first 3 minutes) and then
+    30s, sharing the coalesced read-only process snapshot.
+  - Coalesce concurrent read-only UI add-on snapshots (`fenix`, `gsx`,
+    `navigraph`, `orbx`, `mobiflight`, `sayintentions`, `addon_apps`) through a
+    short-TTL (750ms) prefix process snapshot cache invalidated on process
+    start/stop, move Steam process probing out of the global coordinator lock,
+    and hoist invariant `stat` calls out of the `/proc` scan loop.
+  - Cache parsed `.NET` `system.reg` release entries by `(dev, ino, size,
+    mtime)` in `framework::status`, and check fast filesystem/PE paths before
+    `system.reg` in `sayintentions::webview2_installed` and
+    `vc_runtime_installed`.
+  - Keep the fast 2-second UI poll for active launch/stop/sync/job transitions
+    while slowing steady in-flight `"running"` polling to 10 seconds (window
+    focus still triggers an immediate refresh).
+
 ## 0.3.23 — 23 December 2026
 
 - Fix intermittent blanking and partial WebView2 rendering in

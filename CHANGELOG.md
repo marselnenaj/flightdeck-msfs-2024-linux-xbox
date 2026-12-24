@@ -5,6 +5,18 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.24** (24 December 2026) — Eliminate periodic in-flight FPS drops /
+  stutters caused by background Flightdeck polling while MSFS is running:
+  replace `steam_companions`' 4x/sec `/proc/*/environ` scans (which contended
+  on MSFS's kernel `mm->mmap_lock`) with zero-overhead `pidfd` liveness polls,
+  stop `display_refresh` from rescanning `/proc` and `/proc/net/tcp` every
+  second after the one-time MCDU startup refresh completes, back off
+  `fenix_autostart` polling during long flights, coalesce concurrent read-only
+  add-on snapshots via a 750ms prefix process cache (moving Steam process
+  probing out of the coordinator lock), stop re-reading multi-MB `system.reg`
+  on every snapshot in `framework::status` and `sayintentions`, and slow UI
+  polling from 2s to 10s during steady in-flight play (keeping 2s for
+  launch/stop/sync transitions and instant refresh on window focus).
 - **0.3.23** (23 December 2026) — Fix intermittent blanking and partial
   rendering in **SayIntentions.AI** when the app is active: add
   `--in-process-gpu` and `--disable-software-rasterizer` to the per-executable

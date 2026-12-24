@@ -383,15 +383,18 @@ impl Watch {
         watch
     }
     pub fn poll(&mut self) {
-        if self
-            .last
-            .is_some_and(|v| v.elapsed() < Duration::from_secs(2))
+        let interval = if self.started.elapsed() < Duration::from_secs(180) {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(30)
+        };
+        if self.last.is_some_and(|v| v.elapsed() < interval)
             || self.bootstrapper.is_some() && self.fenix.is_some()
         {
             return;
         }
         self.last = Some(Instant::now());
-        let Ok(processes) = wine_processes::Processes::new(&self.prefix) else {
+        let Ok(processes) = wine_processes::snapshot(&self.prefix) else {
             return;
         };
         let after = self.started.elapsed().as_secs();

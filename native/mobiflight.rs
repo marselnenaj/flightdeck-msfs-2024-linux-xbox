@@ -729,7 +729,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             .as_ref()
             .map(|p| hidsharp_patch::state(&p.join("HidSharp.dll")))
             .unwrap_or("missing");
-        let processes = wine_processes::Processes::new(&profile.prefix)?;
+        let processes = wine_processes::snapshot(&profile.prefix)?;
         let running = processes.any(Some(PROCESSES));
         let idle = !processes.any(None);
         let (wasm, events) = wasm_state(&profile);

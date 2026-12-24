@@ -492,7 +492,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             value["message"] = json!(
                 "Anmeldung, Abonnement und Navdata prüft Navigraph. Navigraph unterstützt Linux offiziell nicht."
             );
-            let processes = wine_processes::Processes::new(prefix)?;
+            let processes = wine_processes::snapshot(prefix)?;
             let hub_running = processes.any(Some(HUB));
             let simlink_running = processes.any(Some(SIMLINK));
             let game = processes.any(Some(wine_processes::GAMES));

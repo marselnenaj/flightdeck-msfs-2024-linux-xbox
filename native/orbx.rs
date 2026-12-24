@@ -405,7 +405,7 @@ pub fn snapshot(app: &Launcher) -> Value {
             profile.validate(false)?;
             let prefix = &profile.prefix;
             let directory = manager(prefix)?;
-            let processes = wine_processes::Processes::new(prefix)?;
+            let processes = wine_processes::snapshot(prefix)?;
             let running = processes.any(Some(PROCESSES));
             let idle = !processes.any(None);
             value["state"] = json!("available");

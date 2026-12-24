@@ -426,9 +426,13 @@ pub(crate) fn snapshot_context(
         if attempt == 0 && selected.as_ref().is_ok_and(|p| p.context != context) {
             continue;
         }
-        let state = if let Ok(profile) = &selected {
-            let playing = if let Some(item) = &profile.item {
-                crate::steam_session::running(item).unwrap_or(true)
+        let (active, playing_cached, closing, job, steam_item) = if let Ok(profile) = &selected {
+            let steam_running_fast = profile
+                .item
+                .as_ref()
+                .is_some_and(|_| s.steam_helpers.as_ref().is_some_and(|h| !h.finished()));
+            let playing = if profile.item.is_some() {
+                steam_running_fast
             } else {
                 s.process.is_some() || Launcher::external(&s)
             };
@@ -438,11 +442,27 @@ pub(crate) fn snapshot_context(
                 .filter(|j| j["runtime_path"] == profile.context)
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            (s.active.is_some(), playing, s.closing, job)
+            let need_steam_probe = if steam_running_fast {
+                None
+            } else {
+                profile.item.clone()
+            };
+            (
+                s.active.is_some(),
+                playing,
+                s.closing,
+                job,
+                need_steam_probe,
+            )
         } else {
-            (false, false, false, serde_json::Value::Null)
+            (false, false, false, serde_json::Value::Null, None)
         };
-        return (selected, context, state);
+        drop(s);
+        let playing = playing_cached
+            || steam_item
+                .as_ref()
+                .is_some_and(|item| crate::steam_session::snapshot_running(item).unwrap_or(true));
+        return (selected, context, (active, playing, closing, job));
     }
     unreachable!()
 }

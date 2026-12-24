@@ -2,7 +2,7 @@
 //! Managed companions follow the selected Steam game, including external launches.
 use crate::{
     Result, addon_apps::Profile, display_refresh, files, installations::Installation, process,
-    steam_fenix, steam_session, wine, wine_processes,
+    steam_fenix, wine, wine_processes,
 };
 use std::{
     path::Path,
@@ -115,20 +115,37 @@ impl Session {
                     crate::fenix_autostart::Watch::new(&prefix, &private)
                 })
             });
+            let game_name = item.game.executable().to_lowercase();
+            // Retain the running simulator's pidfd so liveness checks use a
+            // zero-overhead poll() instead of scanning /proc/*/environ 4x/sec
+            // (which contends on MSFS's kernel mm->mmap_lock during flight).
+            let mut tracked_game = wine_processes::Processes::new(&profile.prefix).ok();
             let mut ended = false;
             while !stopped.load(Ordering::Relaxed) {
                 if let Some(watch) = watch.as_mut() {
                     watch.poll();
                 }
-                match steam_session::running(&item) {
-                    Ok(false) => {
-                        ended = true;
+                let alive_fast = tracked_game
+                    .as_ref()
+                    .is_some_and(|p| p.any(Some(&[&game_name])));
+                if !alive_fast {
+                    match wine_processes::Processes::new(&profile.prefix) {
+                        Ok(procs) if procs.any(Some(&[&game_name])) => {
+                            tracked_game = Some(procs);
+                        }
+                        Ok(_) => {
+                            ended = true;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                for _ in 0..4 {
+                    if stopped.load(Ordering::Relaxed) {
                         break;
                     }
-                    Err(_) => break,
-                    Ok(true) => (),
+                    std::thread::sleep(Duration::from_millis(250));
                 }
-                std::thread::sleep(Duration::from_millis(250));
             }
             refresh_cancel.store(true, Ordering::Relaxed);
             if let Some(refresh) = refresh {

@@ -244,7 +244,7 @@ pub(crate) fn worker(profile: &Profile, cancel: &AtomicBool) -> Result<()> {
     let mut since = Instant::now();
     let mut attempts = 0;
     while !cancel.load(Ordering::Relaxed) {
-        for _ in 0..10 {
+        for _ in 0..20 {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -253,9 +253,17 @@ pub(crate) fn worker(profile: &Profile, cancel: &AtomicBool) -> Result<()> {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        // Once the one-time startup refresh succeeded for this Fenix display
+        // process, verify its pid+start-time without scanning /proc/*/environ
+        // or /proc/*/net/tcp every second during flight.
+        if let Some((pid, born)) = completed
+            && wine_processes::birth(pid).is_ok_and(|current| current == born)
+        {
+            continue;
+        }
         let identity = services(&api.prefix).unwrap_or_default();
         let display = identity.get("fenixdisplay.exe").copied();
-        if identity.len() != 5 || display.is_none() || !owns_api(&identity) {
+        if identity.len() != 5 || display.is_none() {
             seen = None;
             since = Instant::now();
             continue;
@@ -269,6 +277,11 @@ pub(crate) fn worker(profile: &Profile, cancel: &AtomicBool) -> Result<()> {
             continue;
         }
         if display == completed || attempts >= 3 || since.elapsed() < Duration::from_secs(8) {
+            continue;
+        }
+        if !owns_api(&identity) {
+            seen = None;
+            since = Instant::now();
             continue;
         }
         match refresh(profile, &api, &journal, &identity, cancel) {

@@ -4,10 +4,14 @@ use std::time::Duration;
 
 impl App {
     pub fn poll_interval(&self) -> Duration {
+        let game_transition = matches!(
+            self.status()["game"]["state"].as_str(),
+            Some("starting" | "stopping")
+        );
         let busy = !self.online
             || self.pending
             || self.reserved()
-            || self.status()["game"]["state"] != "stopped"
+            || game_transition
             || self.status()["cloud"]["state"] == "syncing"
             || model::active(&self.data("launcher-update")["job"]);
         Duration::from_secs(if busy { 2 } else { 10 })

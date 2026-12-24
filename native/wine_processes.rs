@@ -6,11 +6,11 @@ use rustix::{
     process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     os::{fd::OwnedFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::AtomicBool,
+    sync::{Mutex, OnceLock, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 pub const FENIX: &[&str] = &[
@@ -122,6 +122,66 @@ fn alive(fd: &OwnedFd) -> bool {
     )
     .is_ok_and(|n| n == 0)
 }
+/// Read-only snapshot of running process names for a Wine prefix, shared briefly
+/// across concurrent UI status endpoints so a single UI refresh does not trigger
+/// multiple parallel `/proc` scans against the running simulator.
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    names: BTreeSet<String>,
+}
+impl Snapshot {
+    pub fn any(&self, names: Option<&[&str]>) -> bool {
+        match names {
+            None => !self.names.is_empty(),
+            Some(wanted) => wanted.iter().any(|name| self.names.contains(*name)),
+        }
+    }
+}
+const SNAPSHOT_TTL: Duration = Duration::from_millis(750);
+const SNAPSHOT_CACHE_LIMIT: usize = 16;
+type SnapshotCache = BTreeMap<(u64, u64), (Instant, Snapshot)>;
+static SNAPSHOT_CACHE: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
+
+pub fn invalidate_snapshot(prefix: &Path) {
+    let Ok(meta) = prefix.metadata() else {
+        return;
+    };
+    let key = (meta.dev(), meta.ino());
+    if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock() {
+        cache.remove(&key);
+    }
+}
+
+/// Coalesced read-only process snapshot for UI polling endpoints.
+/// Mutating lifecycle and safety gates must continue to call `Processes::new`.
+pub fn snapshot(prefix: &Path) -> Result<Snapshot> {
+    let meta = prefix.metadata()?;
+    let key = (meta.dev(), meta.ino());
+    let now = Instant::now();
+    if let Ok(cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock()
+        && let Some((at, snap)) = cache.get(&key)
+        && now.saturating_duration_since(*at) < SNAPSHOT_TTL
+    {
+        return Ok(snap.clone());
+    }
+    let processes = Processes::new(prefix)?;
+    let names = processes
+        .handles
+        .values()
+        .filter(|h| alive(&h.fd))
+        .map(|h| h.name.clone())
+        .collect();
+    let snap = Snapshot { names };
+    if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock() {
+        cache.retain(|_, (at, _)| now.saturating_duration_since(*at) < SNAPSHOT_TTL);
+        if cache.len() >= SNAPSHOT_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, (Instant::now(), snap.clone()));
+    }
+    Ok(snap)
+}
+
 pub struct Processes {
     prefix: PathBuf,
     handles: BTreeMap<i32, Handle>,
@@ -137,6 +197,10 @@ impl Processes {
     }
     pub fn collect(&mut self) -> Result<()> {
         self.handles.retain(|_, v| alive(&v.fd));
+        let wanted = self.prefix.metadata()?;
+        let self_mnt = std::fs::metadata("/proc/self/ns/mnt").ok();
+        let my_uid = files::uid();
+        let my_pid = std::process::id() as i32;
         for (count, entry) in std::fs::read_dir("/proc")?.enumerate() {
             require(
                 count < 131072,
@@ -151,11 +215,11 @@ impl Processes {
             else {
                 continue;
             };
-            if pid == std::process::id() as i32 || self.handles.contains_key(&pid) {
+            if pid == my_pid || self.handles.contains_key(&pid) {
                 continue;
             }
             let candidate = (|| -> Result<Option<Handle>> {
-                if entry.metadata()?.uid() != files::uid() {
+                if entry.metadata()?.uid() != my_uid {
                     return Ok(None);
                 }
                 let Some(id) = Pid::from_raw(pid) else {
@@ -175,7 +239,6 @@ impl Processes {
                 // Flatpak and pressure-vessel can bind a different directory at
                 // the same pathname. Compare the directory seen by the process,
                 // before considering the host's interpretation of that string.
-                let wanted = self.prefix.metadata()?;
                 let observed = prefix
                     .strip_prefix("/")
                     .ok()
@@ -191,7 +254,7 @@ impl Processes {
                             .join("ns/mnt")
                             .metadata()
                             .ok()
-                            .zip(std::fs::metadata("/proc/self/ns/mnt").ok())
+                            .zip(self_mnt.as_ref())
                             .is_some_and(|(a, b)| [a.dev(), a.ino()] == [b.dev(), b.ino()]);
                         same_namespace && prefix.canonicalize().is_ok_and(|p| p == self.prefix)
                     }
@@ -328,6 +391,7 @@ pub fn terminate_named(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
         std::thread::sleep(Duration::from_millis(50));
         processes.collect()?;
     }
+    invalidate_snapshot(prefix);
     require(
         !processes.any(Some(names)),
         "Der Prozess läuft noch. Bitte den Simulator oder Fenix direkt beenden.",
@@ -369,6 +433,7 @@ pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
             processes.collect()?;
         }
     }
+    invalidate_snapshot(prefix);
     require(
         !processes.any(Some(names)),
         "Das Begleitprogramm läuft noch. Bitte direkt schließen.",
@@ -547,7 +612,7 @@ fn unreadable_wine(proc: &Path, path: &Path) -> bool {
     })
 }
 pub fn status(prefix: &Path) -> (bool, bool) {
-    Processes::new(prefix)
+    snapshot(prefix)
         .map(|v| (v.any(Some(FENIX)), v.any(Some(GAMES))))
         .unwrap_or((false, false))
 }
@@ -591,5 +656,7 @@ pub fn stop_prefix(prefix: &Path, runner: &Path, names: &[&str]) -> Result<()> {
             "Fenix konnte nicht vollständig beendet werden.",
         )?;
     }
-    processes.finish_server()
+    let finished = processes.finish_server();
+    invalidate_snapshot(prefix);
+    finished
 }

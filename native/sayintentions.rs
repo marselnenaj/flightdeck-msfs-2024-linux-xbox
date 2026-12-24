@@ -159,9 +159,21 @@ pub fn client_executable(directory: &Path, prefix: &Path) -> Result<Option<PathB
     Ok(None)
 }
 
-/// Check whether Microsoft Edge WebView2 Runtime is registered or present in the prefix.
+/// Check whether Microsoft Edge WebView2 Runtime is present or registered in the prefix.
+/// Checks the fast application directory first to avoid reading the multi-MB
+/// `system.reg` on every UI status snapshot.
 pub fn webview2_installed(prefix: &Path) -> bool {
-    let reg_present = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+    let app_dir = prefix.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application");
+    let files_present = fs::read_dir(app_dir).ok().is_some_and(|entries| {
+        entries
+            .take(64)
+            .flatten()
+            .any(|entry| entry.path().join("msedgewebview2.exe").is_file())
+    });
+    if files_present {
+        return true;
+    }
+    files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
         .map(|raw| {
             let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
             let mut inside = false;
@@ -177,22 +189,23 @@ pub fn webview2_installed(prefix: &Path) -> bool {
             }
             false
         })
-        .unwrap_or(false);
-    if reg_present {
-        return true;
-    }
-    let app_dir = prefix.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application");
-    fs::read_dir(app_dir).ok().is_some_and(|entries| {
-        entries
-            .take(64)
-            .flatten()
-            .any(|entry| entry.path().join("msedgewebview2.exe").is_file())
-    })
+        .unwrap_or(false)
 }
 
 /// Check whether Visual C++ 2015-2022 x64 runtime is installed in the prefix.
+/// Checks the fast 4 KiB PE header of `vcruntime140_1.dll` first to avoid
+/// reading the multi-MB `system.reg` on every UI status snapshot.
 pub fn vc_runtime_installed(prefix: &Path) -> bool {
-    let reg_present = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+    let dll_present = framework::windows_file_path(
+        prefix,
+        &["drive_c", "windows", "system32", "vcruntime140_1.dll"],
+    )
+    .and_then(|path| framework::is_native_pe_dll(&path, framework::PE_MACHINE_AMD64))
+    .unwrap_or(false);
+    if dll_present {
+        return true;
+    }
+    files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
         .map(|raw| {
             let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
             let mut inside = false;
@@ -206,16 +219,7 @@ pub fn vc_runtime_installed(prefix: &Path) -> bool {
             }
             false
         })
-        .unwrap_or(false);
-    if reg_present {
-        return true;
-    }
-    framework::windows_file_path(
-        prefix,
-        &["drive_c", "windows", "system32", "vcruntime140_1.dll"],
-    )
-    .and_then(|path| framework::is_native_pe_dll(&path, framework::PE_MACHINE_AMD64))
-    .unwrap_or(false)
+        .unwrap_or(false)
 }
 
 /// List SayIntentions.AI packages currently linked in the simulator's Community folder.
@@ -1127,6 +1131,7 @@ fn open_client_live(profile: &Profile) -> Result<()> {
     let mut cmd = wine.command()?;
     cmd.arg(&client).current_dir(&directory);
     let mut child = process::spawn(&mut cmd, None)?;
+    wine_processes::invalidate_snapshot(&profile.prefix);
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -1315,7 +1320,7 @@ pub fn snapshot(app: &Launcher) -> Value {
                 });
             }
             let processes = if prefix.exists() {
-                Some(wine_processes::Processes::new(&prefix)?)
+                Some(wine_processes::snapshot(&prefix)?)
             } else {
                 None
             };

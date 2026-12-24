@@ -5,7 +5,9 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize)]
@@ -165,10 +167,44 @@ pub fn releases(text: &str) -> (u32, u32) {
     };
     (release(keys[0]), release(keys[1]))
 }
-pub fn status(prefix: &Path) -> Status {
-    let (x64, x86) = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
+type RegStamp = (u64, u64, u64, i64, i64);
+type ReleaseCache = BTreeMap<PathBuf, (RegStamp, (u32, u32))>;
+static RELEASE_CACHE: OnceLock<Mutex<ReleaseCache>> = OnceLock::new();
+
+fn cached_releases(system_reg: &Path) -> (u32, u32) {
+    let Ok(meta) = system_reg.metadata() else {
+        return (0, 0);
+    };
+    let stamp: RegStamp = (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    );
+    let key = system_reg
+        .canonicalize()
+        .unwrap_or_else(|_| system_reg.to_path_buf());
+    if let Ok(cache) = RELEASE_CACHE.get_or_init(Default::default).lock()
+        && let Some((saved, parsed)) = cache.get(&key)
+        && *saved == stamp
+    {
+        return *parsed;
+    }
+    let parsed = files::read(system_reg, 64 * 1024 * 1024)
         .map(|data| releases(&String::from_utf8_lossy(&data)))
         .unwrap_or((0, 0));
+    if let Ok(mut cache) = RELEASE_CACHE.get_or_init(Default::default).lock() {
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(key, (stamp, parsed));
+    }
+    parsed
+}
+
+pub fn status(prefix: &Path) -> Status {
+    let (x64, x86) = cached_releases(&prefix.join("system.reg"));
     let clr = |architecture| -> bool {
         use std::io::Read;
         let result = (|| -> Result<bool> {
@@ -281,5 +317,20 @@ mod tests {
         fs::remove_file(wow64.join("mscoree.dll")).expect("rm");
         std::os::unix::fs::symlink(&external, wow64.join("mscoree.dll")).expect("symlink");
         assert_eq!(loader_status(dir.path()), (true, false));
+    }
+
+    #[test]
+    fn release_cache_invalidates_when_system_reg_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let reg = dir.path().join("system.reg");
+        assert_eq!(cached_releases(&reg), (0, 0));
+        let v1 = "[SOFTWARE\\\\Microsoft\\\\NET Framework Setup\\\\NDP\\\\v4\\\\Full] 1\n\"Release\"=dword:00080eb1\n";
+        fs::write(&reg, v1).expect("v1");
+        assert_eq!(cached_releases(&reg), (528049, 0));
+        let v2 = format!(
+            "{v1}[Software\\\\Wow6432Node\\\\Microsoft\\\\NET Framework Setup\\\\NDP\\\\v4\\\\Full] 2\n\"Release\"=dword:00080eb2\n"
+        );
+        fs::write(&reg, v2).expect("v2");
+        assert_eq!(cached_releases(&reg), (528049, 528050));
     }
 }
