@@ -20,8 +20,10 @@ The full release history and detailed release notes are maintained in
   fix Steam Fenix update throttle (`force = false`), match live sync mode in
   Navigraph OAuth forwarding, serialize live SayIntentions launch, fix
   child-before-wineserver cleanup order, clean up orphaned GSX staging trees on
-  recovery, and verify both 64-bit/32-bit HKLM views in SayIntentions WebView2
-  policy checks.
+  recovery, verify both 64-bit/32-bit HKLM views in SayIntentions WebView2
+  policy checks, and launch Xbox/Store builds from a standard
+  `XboxGames/<Title>/Content` view path & working directory for companion
+  bridges such as ChasePlane.
 - **0.3.24** (24 December 2026) — Eliminate periodic in-flight FPS drops /
   stutters caused by background Flightdeck polling while MSFS is running:
   replace `steam_companions`' 4x/sec `/proc/*/environ` scans (which contended

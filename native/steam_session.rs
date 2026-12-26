@@ -206,10 +206,19 @@ pub fn status(s: &mut crate::backend::State, state_dir: &std::path::Path) -> Val
     let mut message = "";
     // Trust the active pidfd-backed companion watcher instead of scanning
     // /proc/*/environ on every /api/status poll while the simulator runs.
+    // Use the coalesced snapshot cache once a managed flight is running without
+    // companions; stopped/starting/stopping transitions probe live so external
+    // launches and exits are observed immediately.
     let probe = if s.steam_helpers.is_some() {
         Ok(true)
-    } else {
+    } else if s
+        .steam_session
+        .as_ref()
+        .is_some_and(|session| session.seen && !session.stopping)
+    {
         snapshot_running(&item)
+    } else {
+        running(&item)
     };
     match probe {
         Ok(true) => {

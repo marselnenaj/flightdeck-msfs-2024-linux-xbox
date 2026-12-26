@@ -40,6 +40,11 @@
     in `sayintentions::webview2_policy_ready`, serialize `open_client_live`,
     terminate interactive child processes before `profile.stop()`, and move
     `/proc` scans out of `app.lock()` in `sayintentions::start("stop")`.
+  - Launch Xbox/Microsoft Store builds from a standard
+    `XboxGames/<Title>/Content` view path and working directory inside the
+    per-launch view (`native/loader.rs`), so Store-aware companion bridges
+    (such as ChasePlane) identify the simulator installation cleanly instead of
+    seeing `.xodus-launch-<id>` as the executable directory.
   - Respect the 30-minute Fenix update throttle on Steam
     (`/api/updates/check-startup`), pass `match_live_session()` on Navigraph
     OAuth forwarding to running prefixes, retain only simulator pidfds and reap

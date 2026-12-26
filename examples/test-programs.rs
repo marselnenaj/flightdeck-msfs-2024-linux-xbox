@@ -149,6 +149,15 @@ fn wine(arguments: &[String]) -> Outcome {
     let folder = image.parent().ok_or("no folder")?;
     let directory = env::current_dir().map_err(failed("directory"))?;
     check(directory == folder, "working directory")?;
+    if let Ok(suffix) = env::var("FLIGHTDECK_EXPECT_DIR_SUFFIX") {
+        check(
+            folder.ends_with(Path::new(&suffix)),
+            &format!(
+                "expected directory suffix {suffix}, got {}",
+                folder.display()
+            ),
+        )?;
+    }
     let read =
         |path: PathBuf| fs::read(&path).map_err(|error| format!("{}: {error}", path.display()));
     check(

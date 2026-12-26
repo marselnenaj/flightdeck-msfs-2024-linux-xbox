@@ -66,9 +66,17 @@ fn launch(case: &Launch) {
         temp.path().join("runtime"),
         temp.path().join("owned game"),
     );
-    let (directory, executable) = match case.game {
-        "msfs2020" => ("MSFS2020", "FlightSimulator.exe"),
-        _ => ("MSFS2024", "FlightSimulator2024.exe"),
+    let (directory, executable, expected_suffix) = match case.game {
+        "msfs2020" => (
+            "MSFS2020",
+            "FlightSimulator.exe",
+            "XboxGames/Microsoft Flight Simulator/Content",
+        ),
+        _ => (
+            "MSFS2024",
+            "FlightSimulator2024.exe",
+            "XboxGames/Microsoft Flight Simulator 2024/Content",
+        ),
     };
     for folder in ["tools", "games", "private", "local/msfs-prefix"] {
         fs::create_dir_all(runtime.join(folder)).unwrap();
@@ -111,6 +119,7 @@ fn launch(case: &Launch) {
             "FLIGHTDECK_EXPECT_ARGUMENTS",
             serde_json::to_string(case.expected).unwrap(),
         )
+        .env("FLIGHTDECK_EXPECT_DIR_SUFFIX", expected_suffix)
         .env(
             "FLIGHTDECK_PROTON_LOADER",
             if case.portable { "portable" } else { "native" },
