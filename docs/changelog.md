@@ -1,5 +1,51 @@
 # Changes and release status
 
+## 0.3.25 — 26 December 2026
+
+- Fix remaining in-flight FPS / stutter sources across Xbox and Steam
+  (`native/backend.rs`, `native/ui/src/controller.rs`, `native/ui/src/lib.rs`,
+  `native/fenix.rs`, `native/fenix/api.rs`, `native/steam_session.rs`,
+  `native/steam_fenix.rs`, `native/display_refresh.rs`, `native/graphics.rs`):
+  - Expose `setup.game_session` on Xbox `cloud-auto` flights so the UI does not
+    stay stuck on 2-second polling throughout the entire flight; slow unfocused
+    in-flight UI polling to 30 seconds (focused stays 10s, launch/stop/sync
+    stay 2s, window focus refreshes immediately).
+  - Suppress automatic `diagnostics` (live `vkCreateInstance` Vulkan GPU probes
+    and 32 MiB `game.log` reads) and heavy `mods` directory scans during
+    background ticks while MSFS is running.
+  - Cache Iced UI `svg::Handle` instances in `hero_frame()` and `icon()` so the
+    `tiny-skia` software renderer stops re-parsing and re-rasterizing SVGs on
+    every redraw.
+  - Cache `fenix::host_check()` and `graphics::nvidia_present()` in `OnceLock`,
+    skip `bundle::runner_variant()` 25-DLL SHA-256 hashing and `/proc` scans in
+    `fenix::api::snapshot` while a managed flight is running, and reuse a
+    single coalesced `wine_processes::snapshot` otherwise.
+  - Trust the active `pidfd`-backed `steam_companions` watcher inside
+    `steam_session::status()` instead of scanning `/proc/*/environ` on every
+    `/api/status` call, add a 15-second cooldown if companion startup fails,
+    deduplicate `wine_processes::status` in `steam_fenix`, and back off
+    `display_refresh` polling (2s -> 5s -> 15s -> 30s) on non-Fenix flights.
+- Harden launch, diagnostics, caching, and cleanup reliability
+  (`native/wine_processes.rs`, `native/framework.rs`, `native/supervisor.rs`,
+  `native/graphics_diagnostics.rs`, `native/sayintentions.rs`,
+  `native/addon_apps.rs`, `native/steam_companions.rs`, `native/steam.rs`,
+  `native/navigraph/handler.rs`, `native/gsx.rs`, `native/game_install.rs`):
+  - Always set `WINELOADER` and `WINESERVER` for both `native` and `portable`
+    Xbox launches so Wine never resolves a host `wineserver`; report managed
+    NVIDIA backport DLLs as `matches_backport` in `graphics_diagnostics`.
+  - Guard `wine_processes::SNAPSHOT_CACHE` against TOCTOU stale overwrites with
+    per-key invalidation generations and RAII drop guards; prevent
+    `framework::RELEASE_CACHE` from caching transient `files::read` errors.
+  - Verify both 64-bit and `Wow6432Node` HKLM views and effective last values
+    in `sayintentions::webview2_policy_ready`, serialize `open_client_live`,
+    terminate interactive child processes before `profile.stop()`, and move
+    `/proc` scans out of `app.lock()` in `sayintentions::start("stop")`.
+  - Respect the 30-minute Fenix update throttle on Steam
+    (`/api/updates/check-startup`), pass `match_live_session()` on Navigraph
+    OAuth forwarding to running prefixes, retain only simulator pidfds and reap
+    `FenixWindowGuard` in `steam_companions`, remove orphaned staging trees in
+    `gsx::recover_for`, and raise the post-exit download progress drain buffer.
+
 ## 0.3.24 — 24 December 2026
 
 - Eliminate periodic in-flight FPS drops and background `/proc` / `system.reg`

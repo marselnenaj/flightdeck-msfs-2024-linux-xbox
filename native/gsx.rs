@@ -540,6 +540,13 @@ fn recover_for(ctx: &Context, profile: &Profile) -> Result<()> {
         tx::publish(&backup, &prefix)?;
         profile.rebind_startups(state["staged_prefix_id"].clone())?;
     }
+    if files::exists(&staged) {
+        require(
+            !tx::has_heavy_paths(&staged, &heavy),
+            "Das temporäre Profil enthält noch Simulator-Paketdaten und wurde nicht gelöscht.",
+        )?;
+        crate::owned_tree::remove(&staged, crate::owned_tree::identity(&staged)?)?;
+    }
     if !state["prior"].is_null() {
         files::atomic_json(&root.join(MARKER), &state["prior"])?;
     } else {

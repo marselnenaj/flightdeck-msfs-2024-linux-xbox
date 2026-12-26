@@ -139,8 +139,12 @@ impl Snapshot {
 }
 const SNAPSHOT_TTL: Duration = Duration::from_millis(750);
 const SNAPSHOT_CACHE_LIMIT: usize = 16;
-type SnapshotCache = BTreeMap<(u64, u64), (Instant, Snapshot)>;
-static SNAPSHOT_CACHE: OnceLock<Mutex<SnapshotCache>> = OnceLock::new();
+#[derive(Default)]
+struct SnapshotCacheState {
+    generations: BTreeMap<(u64, u64), u64>,
+    entries: BTreeMap<(u64, u64), (u64, Instant, Snapshot)>,
+}
+static SNAPSHOT_CACHE: OnceLock<Mutex<SnapshotCacheState>> = OnceLock::new();
 
 pub fn invalidate_snapshot(prefix: &Path) {
     let Ok(meta) = prefix.metadata() else {
@@ -148,7 +152,16 @@ pub fn invalidate_snapshot(prefix: &Path) {
     };
     let key = (meta.dev(), meta.ino());
     if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock() {
-        cache.remove(&key);
+        let gen_num = cache.generations.entry(key).or_insert(0);
+        *gen_num = gen_num.wrapping_add(1);
+        cache.entries.remove(&key);
+    }
+}
+
+struct InvalidateOnDrop<'a>(&'a Path);
+impl Drop for InvalidateOnDrop<'_> {
+    fn drop(&mut self) {
+        invalidate_snapshot(self.0);
     }
 }
 
@@ -158,12 +171,18 @@ pub fn snapshot(prefix: &Path) -> Result<Snapshot> {
     let meta = prefix.metadata()?;
     let key = (meta.dev(), meta.ino());
     let now = Instant::now();
-    if let Ok(cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock()
-        && let Some((at, snap)) = cache.get(&key)
-        && now.saturating_duration_since(*at) < SNAPSHOT_TTL
-    {
-        return Ok(snap.clone());
-    }
+    let generation = if let Ok(cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock() {
+        let current_gen = cache.generations.get(&key).copied().unwrap_or(0);
+        if let Some((entry_gen, at, snap)) = cache.entries.get(&key)
+            && *entry_gen == current_gen
+            && now.saturating_duration_since(*at) < SNAPSHOT_TTL
+        {
+            return Ok(snap.clone());
+        }
+        current_gen
+    } else {
+        0
+    };
     let processes = Processes::new(prefix)?;
     let names = processes
         .handles
@@ -173,11 +192,18 @@ pub fn snapshot(prefix: &Path) -> Result<Snapshot> {
         .collect();
     let snap = Snapshot { names };
     if let Ok(mut cache) = SNAPSHOT_CACHE.get_or_init(Default::default).lock() {
-        cache.retain(|_, (at, _)| now.saturating_duration_since(*at) < SNAPSHOT_TTL);
-        if cache.len() >= SNAPSHOT_CACHE_LIMIT {
-            cache.clear();
+        let current_gen = cache.generations.get(&key).copied().unwrap_or(0);
+        if current_gen == generation {
+            cache
+                .entries
+                .retain(|_, (_, at, _)| now.saturating_duration_since(*at) < SNAPSHOT_TTL);
+            if cache.entries.len() >= SNAPSHOT_CACHE_LIMIT {
+                cache.entries.clear();
+            }
+            cache
+                .entries
+                .insert(key, (generation, Instant::now(), snap.clone()));
         }
-        cache.insert(key, (Instant::now(), snap.clone()));
     }
     Ok(snap)
 }
@@ -281,6 +307,10 @@ impl Processes {
         }
         Ok(())
     }
+    pub fn retain_names(&mut self, names: &[&str]) {
+        self.handles
+            .retain(|_, v| names.contains(&v.name.as_str()) && alive(&v.fd));
+    }
     pub fn any(&self, names: Option<&[&str]>) -> bool {
         self.handles
             .values()
@@ -380,6 +410,7 @@ pub fn idle(prefix: &Path) -> Result<()> {
 }
 /// Signal retained identities in one profile; never Steam or other games.
 pub fn terminate_named(prefix: &Path, names: &[&str], timeout: Duration) -> Result<()> {
+    let _invalidate = InvalidateOnDrop(prefix);
     let mut processes = Processes::new(prefix)?;
     for handle in processes.handles.values() {
         if names.contains(&handle.name.as_str()) && alive(&handle.fd) {
@@ -391,7 +422,6 @@ pub fn terminate_named(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
         std::thread::sleep(Duration::from_millis(50));
         processes.collect()?;
     }
-    invalidate_snapshot(prefix);
     require(
         !processes.any(Some(names)),
         "Der Prozess läuft noch. Bitte den Simulator oder Fenix direkt beenden.",
@@ -401,6 +431,7 @@ pub fn terminate_named(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
 /// Stop only the named companion processes while leaving the simulator and
 /// wineserver untouched (for closing add-ons during an active flight).
 pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Result<()> {
+    let _invalidate = InvalidateOnDrop(prefix);
     require(
         !names
             .iter()
@@ -433,7 +464,6 @@ pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
             processes.collect()?;
         }
     }
-    invalidate_snapshot(prefix);
     require(
         !processes.any(Some(names)),
         "Das Begleitprogramm läuft noch. Bitte direkt schließen.",
@@ -620,6 +650,7 @@ pub fn stop(root: &Path, names: &[&str]) -> Result<()> {
     stop_prefix(&root.join("local/msfs-prefix"), &root.join("runner"), names)
 }
 pub fn stop_prefix(prefix: &Path, runner: &Path, names: &[&str]) -> Result<()> {
+    let _invalidate = InvalidateOnDrop(prefix);
     let mut processes = Processes::new(prefix)?;
     processes.check_game()?;
     if processes.any(Some(names)) {
@@ -656,7 +687,5 @@ pub fn stop_prefix(prefix: &Path, runner: &Path, names: &[&str]) -> Result<()> {
             "Fenix konnte nicht vollständig beendet werden.",
         )?;
     }
-    let finished = processes.finish_server();
-    invalidate_snapshot(prefix);
-    finished
+    processes.finish_server()
 }

@@ -26,6 +26,7 @@ pub struct State {
     pub steam: Option<crate::installations::Installation>,
     pub steam_session: Option<crate::steam_session::Session>,
     pub(crate) steam_helpers: Option<crate::steam_companions::Session>,
+    pub(crate) steam_helpers_retry_at: Option<Instant>,
     pub steam_notice: String,
     pub runtime: Option<PathBuf>,
     pub known: BTreeMap<String, PathBuf>,
@@ -207,6 +208,7 @@ impl Launcher {
                 steam,
                 steam_session: None,
                 steam_helpers: None,
+                steam_helpers_retry_at: None,
                 steam_notice: String::new(),
                 runtime,
                 known,
@@ -429,7 +431,9 @@ impl Launcher {
         let idle = state == "stopped" && s.active.is_none() && !s.closing;
         let cloud = crate::cloud_sync::automatic(&s);
         let automatic = cloud["enabled"] == true;
-        json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":s.runtime.is_some(),"path":s.runtime.as_ref().map(|v|v.to_string_lossy().into_owned()).unwrap_or_default(),"ready":ready,"checks":checks,"game_id":game.id(),"game_name":game.name()},"versions":runtime::versions(s.runtime.as_deref(),&s.known),"graphics":crate::graphics::snapshot(s.runtime.as_deref()),"vr":crate::vr::launcher_snapshot(&s),"game":{"state":state,"managed":s.process.is_some(),"can_start":ready&&idle,"can_stop":s.process.is_some()&&!s.stopping,"started_at":s.started_at,"exit_code":s.exit_code},"saves":runtime::saves(s.runtime.as_deref(),idle),"setup":{"busy":s.active.is_some()},"cloud":cloud,"support":{"level":"experimental","cloud_saves":automatic,"cloud_sync":if automatic{"automatic"}else{"local"},"automatic_cloud_sync":automatic}})
+        let game_session =
+            s.active.as_ref().is_some_and(|a| a.kind == "cloud-auto") && s.process.is_some();
+        json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":s.runtime.is_some(),"path":s.runtime.as_ref().map(|v|v.to_string_lossy().into_owned()).unwrap_or_default(),"ready":ready,"checks":checks,"game_id":game.id(),"game_name":game.name()},"versions":runtime::versions(s.runtime.as_deref(),&s.known),"graphics":crate::graphics::snapshot(s.runtime.as_deref()),"vr":crate::vr::launcher_snapshot(&s),"game":{"state":state,"managed":s.process.is_some(),"can_start":ready&&idle,"can_stop":s.process.is_some()&&!s.stopping,"started_at":s.started_at,"exit_code":s.exit_code},"saves":runtime::saves(s.runtime.as_deref(),idle),"setup":{"busy":s.active.is_some(),"game_session":game_session},"cloud":cloud,"support":{"level":"experimental","cloud_saves":automatic,"cloud_sync":if automatic{"automatic"}else{"local"},"automatic_cloud_sync":automatic}})
     }
     pub fn reserve(
         self: &Arc<Self>,

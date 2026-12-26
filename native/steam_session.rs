@@ -200,13 +200,32 @@ pub fn status(s: &mut crate::backend::State, state_dir: &std::path::Path) -> Val
     };
     if s.steam_helpers.as_ref().is_some_and(|h| h.finished()) {
         s.steam_helpers = None;
+        s.steam_helpers_retry_at = None;
     }
     let mut state = "stopped";
     let mut message = "";
-    match running(&item) {
+    // Trust the active pidfd-backed companion watcher instead of scanning
+    // /proc/*/environ on every /api/status poll while the simulator runs.
+    let probe = if s.steam_helpers.is_some() {
+        Ok(true)
+    } else {
+        snapshot_running(&item)
+    };
+    match probe {
         Ok(true) => {
-            if s.steam_helpers.is_none() {
-                s.steam_helpers = crate::steam_companions::Session::start(state_dir, &item).ok();
+            if s.steam_helpers.is_none()
+                && s.steam_helpers_retry_at
+                    .is_none_or(|at| at.elapsed() >= Duration::from_secs(15))
+            {
+                match crate::steam_companions::Session::start(state_dir, &item) {
+                    Ok(session) => {
+                        s.steam_helpers = Some(session);
+                        s.steam_helpers_retry_at = None;
+                    }
+                    Err(_) => {
+                        s.steam_helpers_retry_at = Some(Instant::now());
+                    }
+                }
             }
             s.steam_notice.clear();
             if let Some(session) = s.steam_session.as_mut() {

@@ -243,8 +243,19 @@ pub(crate) fn worker(profile: &Profile, cancel: &AtomicBool) -> Result<()> {
     let mut completed = None;
     let mut since = Instant::now();
     let mut attempts = 0;
+    let mut idle_polls = 0u32;
     while !cancel.load(Ordering::Relaxed) {
-        for _ in 0..20 {
+        let wait_ticks = if completed.is_some() {
+            20
+        } else {
+            match idle_polls {
+                0..=5 => 20,    // 2s while Fenix is starting up
+                6..=15 => 50,   // 5s
+                16..=25 => 150, // 15s
+                _ => 300,       // 30s on non-Fenix flights
+            }
+        };
+        for _ in 0..wait_ticks {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -266,8 +277,10 @@ pub(crate) fn worker(profile: &Profile, cancel: &AtomicBool) -> Result<()> {
         if identity.len() != 5 || display.is_none() {
             seen = None;
             since = Instant::now();
+            idle_polls = idle_polls.saturating_add(1);
             continue;
         }
+        idle_polls = 0;
         if display != seen {
             seen = display;
             since = Instant::now();

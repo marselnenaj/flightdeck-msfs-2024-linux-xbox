@@ -265,6 +265,7 @@ pub fn prefix_summary(root: &Path) -> Value {
         let game = Game::for_runtime(root)?;
         let system = prefix.join("drive_c/windows/system32");
         let runner = root.join("runner/files/lib/wine");
+        let backport = crate::runtime::value(&root.join("private/renderer-runtime.json")).ok();
         let mut libraries = BTreeMap::new();
         for (name, component, library) in LIBRARIES {
             let path = system.join(format!("{name}.dll"));
@@ -275,8 +276,13 @@ pub fn prefix_summary(root: &Path) -> Value {
                     .join("x86_64-windows")
                     .join(format!("{library}.dll")),
             );
+            let backport_hash = backport
+                .as_ref()
+                .and_then(|v| v["files"].get(format!("{name}.dll")))
+                .and_then(|v| v.as_str());
             let state = match (current, expected) {
                 (Ok(a), Ok(b)) if a == b => "matches_runner",
+                (Ok(a), Ok(_)) if backport_hash.is_some_and(|h| h == a) => "matches_backport",
                 (Ok(a), Ok(_)) => {
                     if graphics::digest(&runner.join("x86_64-windows").join(format!("{name}.dll")))
                         .is_ok_and(|b| a == b)

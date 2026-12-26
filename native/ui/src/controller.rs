@@ -4,24 +4,37 @@ use std::time::Duration;
 
 impl App {
     pub fn poll_interval(&self) -> Duration {
-        let game_transition = matches!(
-            self.status()["game"]["state"].as_str(),
-            Some("starting" | "stopping")
-        );
+        let game_state = self.status()["game"]["state"].as_str().unwrap_or("stopped");
+        let game_running = matches!(game_state, "running" | "external");
+        let game_transition = matches!(game_state, "starting" | "stopping");
+        let cloud_syncing = self.status()["cloud"]["state"] == "syncing";
+        // An active Xbox cloud-auto session holds setup.busy for the whole
+        // flight; only treat it as fast-polling while starting/stopping/syncing.
+        let reserved_for_poll = self.reserved()
+            && !(game_running && !cloud_syncing && yes(&self.status()["setup"], "game_session"));
         let busy = !self.online
             || self.pending
-            || self.reserved()
+            || reserved_for_poll
             || game_transition
-            || self.status()["cloud"]["state"] == "syncing"
+            || cloud_syncing
             || model::active(&self.data("launcher-update")["job"]);
-        Duration::from_secs(if busy { 2 } else { 10 })
+        if busy {
+            Duration::from_secs(2)
+        } else if game_running && !self.focused {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_secs(10)
+        }
     }
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             iced::time::every(self.poll_interval()).map(|_| Message::Tick),
             iced::event::listen_with(|event, _, _| {
                 if matches!(event, iced::Event::Window(iced::window::Event::Focused)) {
-                    return Some(Message::Refresh);
+                    return Some(Message::WindowFocus(true));
+                }
+                if matches!(event, iced::Event::Window(iced::window::Event::Unfocused)) {
+                    return Some(Message::WindowFocus(false));
                 }
                 let iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key, modifiers, ..
@@ -79,8 +92,13 @@ impl App {
         self.polling = true;
         let generation = self.generation;
         let language = self.language.code();
-        let heavy =
-            self.poll_interval() == Duration::from_secs(10) || self.poll_count.is_multiple_of(5);
+        let game_running = matches!(
+            self.status()["game"]["state"].as_str(),
+            Some("running" | "external")
+        );
+        let heavy = !game_running
+            && (self.poll_interval() >= Duration::from_secs(10)
+                || self.poll_count.is_multiple_of(5));
         self.poll_count = self.poll_count.wrapping_add(1);
         let mut keys = vec!["setup", "launcher-update", "installations"];
         match self.page {
@@ -235,6 +253,13 @@ impl App {
                 } else {
                     iced::widget::operation::focus_next()
                 };
+            }
+            Message::WindowFocus(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.poll_count = 0;
+                    return self.refresh();
+                }
             }
             Message::Tick => return self.refresh(),
             Message::Refresh => {

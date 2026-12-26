@@ -170,16 +170,14 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
         "FLIGHTDECK_PROTON_LOADER".into(),
         if portable { "portable" } else { "native" }.into(),
     );
-    if portable {
-        env.insert("WINELOADER".into(), wine.to_string_lossy().into_owned());
-        env.insert(
-            "WINESERVER".into(),
-            runner
-                .join("files/bin/wineserver")
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
+    env.insert("WINELOADER".into(), wine.to_string_lossy().into_owned());
+    env.insert(
+        "WINESERVER".into(),
+        runner
+            .join("files/bin/wineserver")
+            .to_string_lossy()
+            .into_owned(),
+    );
     if root.join("private/local-saves.enabled").is_file()
         && root.join("private/local-saves").is_dir()
     {

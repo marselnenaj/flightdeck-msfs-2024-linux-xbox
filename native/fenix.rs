@@ -64,27 +64,40 @@ pub fn validate(root: &Path, recovery: bool) -> Result<()> {
     )
 }
 pub fn host_check() -> Result<()> {
-    require(
-        cfg!(all(target_os = "linux", target_arch = "x86_64")),
-        "The binary preview requires x86_64 Linux.",
-    )?;
-    let output = process::output(
-        Command::new("getconf").arg("GNU_LIBC_VERSION"),
-        Duration::from_secs(5),
-        4096,
-        &AtomicBool::new(false),
-    )?;
-    let text = String::from_utf8_lossy(&output);
-    let mut numbers = text
-        .trim()
-        .strip_prefix("glibc ")
-        .unwrap_or("")
-        .split('.')
-        .filter_map(|v| v.parse::<u32>().ok());
-    require(
-        (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (2, 38),
-        "This binary build requires glibc 2.38 or newer. Build from source on older distributions.",
-    )
+    static CHECK: std::sync::OnceLock<std::result::Result<(), &'static str>> =
+        std::sync::OnceLock::new();
+    match *CHECK.get_or_init(|| {
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return Err("The binary preview requires x86_64 Linux.");
+        }
+        let Ok(output) = process::output(
+            Command::new("getconf").arg("GNU_LIBC_VERSION"),
+            Duration::from_secs(5),
+            4096,
+            &AtomicBool::new(false),
+        ) else {
+            return Err(
+                "This binary build requires glibc 2.38 or newer. Build from source on older distributions.",
+            );
+        };
+        let text = String::from_utf8_lossy(&output);
+        let mut numbers = text
+            .trim()
+            .strip_prefix("glibc ")
+            .unwrap_or("")
+            .split('.')
+            .filter_map(|v| v.parse::<u32>().ok());
+        if (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0)) >= (2, 38) {
+            Ok(())
+        } else {
+            Err(
+                "This binary build requires glibc 2.38 or newer. Build from source on older distributions.",
+            )
+        }
+    }) {
+        Ok(()) => Ok(()),
+        Err(msg) => Err(Error::Invalid(msg)),
+    }
 }
 pub fn identity(path: &Path) -> Result<Value> {
     let m = files::directory(path, false)?.metadata()?;

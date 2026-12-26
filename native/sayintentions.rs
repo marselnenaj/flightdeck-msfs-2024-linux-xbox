@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -314,45 +314,58 @@ fn webview2_arguments(existing: Option<&str>) -> String {
     parts.join(" ")
 }
 
-fn reg_section_has(text: &str, section_needle: &str, entry_lower: &str) -> bool {
+fn reg_last_value<'a>(
+    text: &'a str,
+    exact_section_lower: &str,
+    name_lower: &str,
+) -> Option<&'a str> {
+    let prefix = format!("\"{name_lower}\"=");
     let mut inside = false;
+    let mut found = None;
     for line in text.lines() {
-        if line.starts_with('[') {
-            inside = line.contains(section_needle);
-        } else if inside && line.trim() == entry_lower {
-            return true;
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            let header = rest.split(']').next().unwrap_or("");
+            inside = header == exact_section_lower;
+        } else if inside && let Some(val) = trimmed.strip_prefix(&prefix) {
+            found = Some(val);
         }
     }
-    false
+    found
+}
+
+fn flags_complete(raw_quoted: &str) -> bool {
+    let val = raw_quoted.trim_matches('"');
+    val.contains("--no-sandbox")
+        && val.contains("--in-process-gpu")
+        && val.contains("--disable-gpu")
+        && val.contains("--disable-gpu-sandbox")
+        && val.contains("--disable-gpu-compositing")
+        && val.contains("--disable-software-rasterizer")
+        && val.contains("--disable-direct-composition")
+        && val.contains("--disable-features=hidecursorwhiletyping")
 }
 
 /// Check whether the HKLM per-executable WebView2 policy and Wine per-app
 /// overrides for SayIntentions.AI are present with the required flags.
 /// Elevated Wine/Proton processes ignore HKCU and environment overrides for
-/// WebView2, so HKLM in system.reg is required; per-app d3d9=d prevents WPF's
-/// D3D9 swapchain from overdrawing/blanking the embedded WebView2 child HWND.
+/// WebView2, so HKLM in system.reg (64-bit and 32-bit views) is required;
+/// per-app d3d9=d prevents WPF's D3D9 swapchain from overdrawing/blanking
+/// the embedded WebView2 child HWND.
 pub fn webview2_policy_ready(prefix: &Path) -> bool {
     let hklm_ok = files::read(&prefix.join("system.reg"), 64 * 1024 * 1024)
         .map(|raw| {
             let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
-            let mut inside = false;
-            for line in text.lines() {
-                if line.starts_with('[') {
-                    inside = line.contains(
-                        r"software\\policies\\microsoft\\edge\\webview2\\additionalbrowserarguments",
-                    );
-                } else if inside && let Some(val) = line.strip_prefix("\"sayintentionsai.exe\"=\"")
-                {
-                    return val.contains("--no-sandbox")
-                        && val.contains("--in-process-gpu")
-                        && val.contains("--disable-gpu")
-                        && val.contains("--disable-gpu-sandbox")
-                        && val.contains("--disable-gpu-compositing")
-                        && val.contains("--disable-software-rasterizer")
-                        && val.contains("--disable-direct-composition");
-                }
-            }
-            false
+            let views = [
+                r"software\\policies\\microsoft\\edge\\webview2\\additionalbrowserarguments",
+                r"software\\wow6432node\\policies\\microsoft\\edge\\webview2\\additionalbrowserarguments",
+            ];
+            let exes = ["sayintentionsai.exe", "sayintentionsupdater3.exe"];
+            views.iter().all(|section| {
+                exes.iter().all(|exe| {
+                    reg_last_value(&text, section, exe).is_some_and(flags_complete)
+                })
+            })
         })
         .unwrap_or(false);
     if !hklm_ok {
@@ -361,21 +374,22 @@ pub fn webview2_policy_ready(prefix: &Path) -> bool {
     files::read(&prefix.join("user.reg"), 64 * 1024 * 1024)
         .map(|raw| {
             let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
-            let d3d9_ok = reg_section_has(
+            let d3d9_ok = reg_last_value(
                 &text,
                 r"software\\wine\\appdefaults\\sayintentionsai.exe\\dlloverrides",
-                "\"d3d9\"=\"\"",
-            ) && reg_section_has(
-                &text,
-                r"software\\wine\\appdefaults\\sayintentionsupdater3.exe\\dlloverrides",
-                "\"d3d9\"=\"\"",
-            );
+                "d3d9",
+            ) == Some("\"\"")
+                && reg_last_value(
+                    &text,
+                    r"software\\wine\\appdefaults\\sayintentionsupdater3.exe\\dlloverrides",
+                    "d3d9",
+                ) == Some("\"\"");
             let telemetry_ok = !framework::status(prefix).ready
-                || reg_section_has(
+                || reg_last_value(
                     &text,
                     r"software\\wine\\appdefaults\\si_telemetry.exe\\dlloverrides",
-                    "\"mscoree\"=\"native\"",
-                );
+                    "mscoree",
+                ) == Some("\"native\"");
             d3d9_ok && telemetry_ok
         })
         .unwrap_or(false)
@@ -1109,6 +1123,11 @@ fn build_launch_wine<'a>(
 /// Launch SayIntentions.AI directly into an already-running MSFS Proton/Wine
 /// session without acquiring Steam's pfx.lock or blocking Flightdeck jobs.
 fn open_client_live(profile: &Profile) -> Result<()> {
+    static LIVE_LAUNCH: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = LIVE_LAUNCH
+        .get_or_init(|| Mutex::new(()))
+        .try_lock()
+        .map_err(|_| Error::Invalid("SayIntentions.AI wird bereits gestartet."))?;
     profile.prepare()?;
     profile.validate(false)?;
     require(complete(&profile.root), INCOMPLETE)?;
@@ -1171,8 +1190,8 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
     let result = (|| {
         loop {
             if ctx.pause.load(Ordering::Relaxed) || ctx.cancel.load(Ordering::Relaxed) {
+                let _ = process::terminate(&mut child);
                 profile.stop(PROCESSES)?;
-                process::terminate(&mut child)?;
                 return ctx.interrupted();
             }
             let code = child.try_wait()?;
@@ -1196,9 +1215,8 @@ fn open_for(ctx: &Context, profile: &Profile, client_only: bool) -> Result<()> {
         }
     })();
     if result.is_err() {
-        let _ = remove_run_entries(&wine, &profile.prefix);
-        let _ = profile.stop(PROCESSES);
         let _ = process::terminate(&mut child);
+        let _ = profile.stop(PROCESSES);
     }
     result
 }
@@ -1392,22 +1410,20 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
                     return Ok(json!({"ok":true,"job_id":job["id"]}));
                 }
             }
-            let game_running = profile.prefix.exists()
-                && wine_processes::Processes::new(&profile.prefix)?
-                    .any(Some(wine_processes::GAMES));
-            if game_running {
+        }
+        let game_running = profile.prefix.exists()
+            && wine_processes::Processes::new(&profile.prefix)?.any(Some(wine_processes::GAMES));
+        if game_running {
+            {
+                let s = app.lock();
+                Launcher::open(&s)?;
                 require(
                     s.active.is_none(),
                     "Bitte die laufende Einrichtung zuerst abschließen oder abbrechen.",
                 )?;
-                drop(s);
-                wine_processes::stop_named_live(
-                    &profile.prefix,
-                    PROCESSES,
-                    Duration::from_secs(5),
-                )?;
-                return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
             }
+            wine_processes::stop_named_live(&profile.prefix, PROCESSES, Duration::from_secs(5))?;
+            return Ok(json!({"ok":true,"sayintentions":snapshot(app)}));
         }
         return app.start_job("sayintentions", "stop", profile.item.is_none(), move |ctx| {
             profile.current(&ctx.launcher)?;
@@ -1628,10 +1644,21 @@ mod tests {
         .unwrap();
         assert!(!webview2_policy_ready(prefix));
 
-        // Complete HKLM policy without per-app d3d9=d override in user.reg must still trigger upgrade.
+        let full = "--no-sandbox --in-process-gpu --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-software-rasterizer --disable-direct-composition --disable-features=HideCursorWhileTyping";
+        // Complete HKLM 64-bit only (missing Wow6432Node) must still trigger upgrade.
         fs::write(
             prefix.join("system.reg"),
-            "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"--no-sandbox --in-process-gpu --disable-gpu --disable-gpu-sandbox --disable-gpu-compositing --disable-software-rasterizer --disable-direct-composition --disable-features=HideCursorWhileTyping\"\n",
+            format!("[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"{full}\"\n\"SayIntentionsUpdater3.exe\"=\"{full}\"\n"),
+        )
+        .unwrap();
+        assert!(!webview2_policy_ready(prefix));
+
+        // Both 64-bit and Wow6432Node HKLM views present, without per-app d3d9=d override -> still not ready.
+        fs::write(
+            prefix.join("system.reg"),
+            format!(
+                "[Software\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"{full}\"\n\"SayIntentionsUpdater3.exe\"=\"{full}\"\n\n[Software\\\\Wow6432Node\\\\Policies\\\\Microsoft\\\\Edge\\\\WebView2\\\\AdditionalBrowserArguments]\n\"SayIntentionsAI.exe\"=\"{full}\"\n\"SayIntentionsUpdater3.exe\"=\"{full}\"\n"
+            ),
         )
         .unwrap();
         assert!(!webview2_policy_ready(prefix));
@@ -1643,6 +1670,14 @@ mod tests {
         )
         .unwrap();
         assert!(webview2_policy_ready(prefix));
+
+        // Later override reverting d3d9 in append-order user.reg must not falsely pass.
+        fs::write(
+            prefix.join("user.reg"),
+            "[Software\\\\Wine\\\\AppDefaults\\\\SayIntentionsAI.exe\\\\DllOverrides] 1700000000\n\"d3d9\"=\"\"\n\n[Software\\\\Wine\\\\AppDefaults\\\\SayIntentionsAI.exe\\\\DllOverrides] 1700000001\n\"d3d9\"=\"builtin\"\n\n[Software\\\\Wine\\\\AppDefaults\\\\SayIntentionsUpdater3.exe\\\\DllOverrides] 1700000000\n\"d3d9\"=\"\"\n",
+        )
+        .unwrap();
+        assert!(!webview2_policy_ready(prefix));
     }
 
     #[test]

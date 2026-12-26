@@ -265,6 +265,7 @@ pub enum Message {
     SaveDiagnostics,
     CopyDiagnostics,
     Focus(bool),
+    WindowFocus(bool),
     Exported(Result<Option<String>, String>),
     Dismiss,
 }
@@ -280,6 +281,7 @@ pub struct App {
     pub snapshot: Snapshot,
     pub forms: Forms,
     pub online: bool,
+    pub focused: bool,
     pub pending: bool,
     pending_action: Option<Action>,
     polling: bool,
@@ -321,6 +323,7 @@ impl App {
             snapshot: Snapshot::new(),
             forms: Forms::default(),
             online: false,
+            focused: true,
             pending: false,
             pending_action: None,
             polling: false,
@@ -415,28 +418,61 @@ fn card_style(_: &Theme) -> container::Style {
 }
 
 fn hero_frame<'a>(width: f32, height: f32) -> Element<'a, Message> {
-    let right = width - 12.0;
-    let bottom = height - 12.0;
-    let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><path fill=\"#09131d\" d=\"M0 12V0H12A12 12 0 0 0 0 12ZM{right} 0H{width}V12A12 12 0 0 0 {right} 0ZM{width} {bottom}V{height}H{right}A12 12 0 0 0 {width} {bottom}ZM12 {height}H0V{bottom}A12 12 0 0 0 12 {height}Z\"/><rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" rx=\"11.5\" fill=\"none\" stroke=\"#213b4b\"/></svg>",
-        width - 1.0,
-        height - 1.0
-    );
-    svg::Svg::new(svg::Handle::from_memory(svg.into_bytes()))
-        .width(width)
-        .height(height)
-        .into()
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<(u32, u32), svg::Handle>>,
+    > = std::sync::OnceLock::new();
+    let key = (width.to_bits(), height.to_bits());
+    let handle = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .map(|mut cache| {
+            if let Some(handle) = cache.get(&key) {
+                return handle.clone();
+            }
+            if cache.len() >= 16 {
+                cache.clear();
+            }
+            let right = width - 12.0;
+            let bottom = height - 12.0;
+            let svg = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><path fill=\"#09131d\" d=\"M0 12V0H12A12 12 0 0 0 0 12ZM{right} 0H{width}V12A12 12 0 0 0 {right} 0ZM{width} {bottom}V{height}H{right}A12 12 0 0 0 {width} {bottom}ZM12 {height}H0V{bottom}A12 12 0 0 0 12 {height}Z\"/><rect x=\"0.5\" y=\"0.5\" width=\"{}\" height=\"{}\" rx=\"11.5\" fill=\"none\" stroke=\"#213b4b\"/></svg>",
+                width - 1.0,
+                height - 1.0
+            );
+            let handle = svg::Handle::from_memory(svg.into_bytes());
+            cache.insert(key, handle.clone());
+            handle
+        })
+        .unwrap_or_else(|| svg::Handle::from_memory(Vec::new()));
+    svg::Svg::new(handle).width(width).height(height).into()
 }
 
 fn icon<'a>(name: &str, size: f32, color: Color) -> Element<'a, Message> {
     // Use the existing icon paths rather than introducing a different icon set.
-    let contents = icon_source(name);
-    let contents = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"{}\" stroke=\"white\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{contents}</svg>",
-        if name == "play" { "white" } else { "none" },
-        if name == "play" { 1.0 } else { 1.8 }
-    );
-    svg(svg::Handle::from_memory(contents.into_bytes()))
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<String, svg::Handle>>,
+    > = std::sync::OnceLock::new();
+    let handle = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .map(|mut cache| {
+            if let Some(handle) = cache.get(name) {
+                return handle.clone();
+            }
+            let contents = icon_source(name);
+            let contents = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"{}\" stroke=\"white\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{contents}</svg>",
+                if name == "play" { "white" } else { "none" },
+                if name == "play" { 1.0 } else { 1.8 }
+            );
+            let handle = svg::Handle::from_memory(contents.into_bytes());
+            cache.insert(name.to_owned(), handle.clone());
+            handle
+        })
+        .unwrap_or_else(|| svg::Handle::from_memory(Vec::new()));
+    svg(handle)
         .width(size)
         .height(size)
         .style(move |_, _| svg::Style { color: Some(color) })

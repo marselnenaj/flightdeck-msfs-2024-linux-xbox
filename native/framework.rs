@@ -167,20 +167,25 @@ pub fn releases(text: &str) -> (u32, u32) {
     };
     (release(keys[0]), release(keys[1]))
 }
-type RegStamp = (u64, u64, u64, i64, i64);
+type RegStamp = (u64, u64, u64, i64, i64, i64, i64);
 type ReleaseCache = BTreeMap<PathBuf, (RegStamp, (u32, u32))>;
 static RELEASE_CACHE: OnceLock<Mutex<ReleaseCache>> = OnceLock::new();
 
 fn cached_releases(system_reg: &Path) -> (u32, u32) {
-    let Ok(meta) = system_reg.metadata() else {
+    let Ok(meta) = fs::symlink_metadata(system_reg) else {
         return (0, 0);
     };
+    if meta.is_symlink() || !meta.is_file() {
+        return (0, 0);
+    }
     let stamp: RegStamp = (
         meta.dev(),
         meta.ino(),
         meta.len(),
         meta.mtime(),
         meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
     );
     let key = system_reg
         .canonicalize()
@@ -191,9 +196,12 @@ fn cached_releases(system_reg: &Path) -> (u32, u32) {
     {
         return *parsed;
     }
-    let parsed = files::read(system_reg, 64 * 1024 * 1024)
-        .map(|data| releases(&String::from_utf8_lossy(&data)))
-        .unwrap_or((0, 0));
+    // Never cache transient I/O errors as (0, 0), or a busy write would poison
+    // .NET readiness until system.reg is modified again.
+    let Ok(data) = files::read(system_reg, 64 * 1024 * 1024) else {
+        return (0, 0);
+    };
+    let parsed = releases(&String::from_utf8_lossy(&data));
     if let Ok(mut cache) = RELEASE_CACHE.get_or_init(Default::default).lock() {
         if cache.len() >= 16 {
             cache.clear();

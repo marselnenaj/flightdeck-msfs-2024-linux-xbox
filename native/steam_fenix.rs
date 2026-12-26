@@ -357,10 +357,11 @@ pub fn snapshot(app: &Launcher) -> Value {
         Value::Null
     };
     value["autostart_record"] = autostart_record(&app.state_dir, &item);
-    value["fenix_running"] = json!(wine_processes::status(&item.prefix()).0);
+    let (fenix_running, game_running) = wine_processes::status(&item.prefix());
+    value["fenix_running"] = json!(fenix_running);
     value["can_stop"] = json!(
-        !wine_processes::status(&item.prefix()).1
-            && ((!busy && value["fenix_running"] == true)
+        !game_running
+            && ((!busy && fenix_running)
                 || (value["can_cancel"] == true
                     && ["installer", "manager", "open", "repair"]
                         .contains(&value["job"]["operation"].as_str().unwrap_or(""))))

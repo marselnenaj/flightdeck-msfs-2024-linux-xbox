@@ -185,7 +185,7 @@ pub fn run_cli(
             ctx.interrupted()?;
             if let Some(reader) = reader.as_mut() {
                 let mut buffer = [0_u8; 4096];
-                for _ in 0..16 {
+                for _ in 0..128 {
                     match reader.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(n) => decoder.consume(&buffer[..n]),

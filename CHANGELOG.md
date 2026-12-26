@@ -5,6 +5,23 @@ The full release history and detailed release notes are maintained in
 
 ## Latest Release
 
+- **0.3.25** (26 December 2026) — Full in-flight FPS, stutter, and reliability
+  audit fixes across Xbox & Steam: fix Xbox `cloud-auto` holding the UI in 2s
+  polling during flight, throttle unfocused in-flight UI polling to 30s and
+  suppress automatic Vulkan GPU probes / heavy `mods` scans while MSFS runs,
+  cache Iced UI `svg::Handle`s to avoid CPU SVG re-rasterization on every
+  redraw, stop `fenix/api.rs` from running back-to-back `/proc` scans +
+  `getconf` forks + 25-DLL SHA-256 hashes during flight, trust the active
+  `pidfd` watcher in `steam_session::status()` with a 15s start-failure
+  cooldown, back off `display_refresh` on non-Fenix flights, harden
+  `SNAPSHOT_CACHE` (generation-guarded against TOCTOU) and `RELEASE_CACHE`
+  (never cache transient I/O errors), set `WINELOADER`/`WINESERVER` on native
+  Xbox launches and report managed NVIDIA backport DLLs as `matches_backport`,
+  fix Steam Fenix update throttle (`force = false`), match live sync mode in
+  Navigraph OAuth forwarding, serialize live SayIntentions launch, fix
+  child-before-wineserver cleanup order, clean up orphaned GSX staging trees on
+  recovery, and verify both 64-bit/32-bit HKLM views in SayIntentions WebView2
+  policy checks.
 - **0.3.24** (24 December 2026) — Eliminate periodic in-flight FPS drops /
   stutters caused by background Flightdeck polling while MSFS is running:
   replace `steam_companions`' 4x/sec `/proc/*/environ` scans (which contended

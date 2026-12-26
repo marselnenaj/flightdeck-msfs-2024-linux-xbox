@@ -116,12 +116,24 @@ impl Session {
                 })
             });
             let game_name = item.game.executable().to_lowercase();
-            // Retain the running simulator's pidfd so liveness checks use a
-            // zero-overhead poll() instead of scanning /proc/*/environ 4x/sec
+            // Retain only the running simulator's pidfd so liveness checks use
+            // a zero-overhead poll() instead of scanning /proc/*/environ 4x/sec
             // (which contends on MSFS's kernel mm->mmap_lock during flight).
-            let mut tracked_game = wine_processes::Processes::new(&profile.prefix).ok();
+            let mut tracked_game =
+                wine_processes::Processes::new(&profile.prefix)
+                    .ok()
+                    .map(|mut p| {
+                        p.retain_names(&[&game_name]);
+                        p
+                    });
             let mut ended = false;
+            let mut consecutive_errors = 0u8;
             while !stopped.load(Ordering::Relaxed) {
+                if let Some(child) = guard.as_mut()
+                    && child.try_wait().ok().flatten().is_some()
+                {
+                    guard = None;
+                }
                 if let Some(watch) = watch.as_mut() {
                     watch.poll();
                 }
@@ -130,15 +142,24 @@ impl Session {
                     .is_some_and(|p| p.any(Some(&[&game_name])));
                 if !alive_fast {
                     match wine_processes::Processes::new(&profile.prefix) {
-                        Ok(procs) if procs.any(Some(&[&game_name])) => {
+                        Ok(mut procs) if procs.any(Some(&[&game_name])) => {
+                            procs.retain_names(&[&game_name]);
                             tracked_game = Some(procs);
+                            consecutive_errors = 0;
                         }
                         Ok(_) => {
                             ended = true;
                             break;
                         }
-                        Err(_) => break,
+                        Err(_) => {
+                            consecutive_errors = consecutive_errors.saturating_add(1);
+                            if consecutive_errors >= 5 {
+                                break;
+                            }
+                        }
                     }
+                } else {
+                    consecutive_errors = 0;
                 }
                 for _ in 0..4 {
                     if stopped.load(Ordering::Relaxed) {
@@ -156,8 +177,12 @@ impl Session {
             }
             // Closing/restarting Flightdeck leaves an ongoing Steam flight
             // alone. Only a confirmed game exit ends this profile's companions.
-            if ended && item.prefix_generation() == prefix_generation {
-                let _ = wine_processes::stop_prefix(&profile.prefix, &profile.runner, &names);
+            if ended
+                && item.prefix_generation() == prefix_generation
+                && let Err(error) =
+                    wine_processes::stop_prefix(&profile.prefix, &profile.runner, &names)
+            {
+                eprintln!("Steam companion cleanup failed: {error}");
             }
         });
         Ok(Self { cancel, done })

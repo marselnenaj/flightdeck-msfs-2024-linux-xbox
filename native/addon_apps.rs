@@ -510,8 +510,8 @@ pub(crate) fn interactive(
     let result = (|| {
         loop {
             if ctx.pause.load(Ordering::Relaxed) || ctx.cancel.load(Ordering::Relaxed) {
+                let _ = process::terminate(&mut child);
                 profile.stop(names)?;
-                process::terminate(&mut child)?;
                 return ctx.interrupted();
             }
             let code = child.try_wait()?;
@@ -531,8 +531,8 @@ pub(crate) fn interactive(
         }
     })();
     if result.is_err() {
-        let _ = profile.stop(names);
         let _ = process::terminate(&mut child);
+        let _ = profile.stop(names);
     }
     result
 }

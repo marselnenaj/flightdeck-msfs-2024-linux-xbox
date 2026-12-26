@@ -188,7 +188,10 @@ pub fn forward(state_dir: &Path, url: &str) -> Result<()> {
     }
     profile.prepare()?;
     let cancel = AtomicBool::new(false);
-    let wine = profile.wine_with_cancel(&cancel, "navigraph-sign-in.log")?;
+    let mut wine = profile.wine_with_cancel(&cancel, "navigraph-sign-in.log")?;
+    if waiting {
+        wine.match_live_session();
+    }
     let mut command = wine.command()?;
     command.arg(&executable);
     if app == App::Hub {

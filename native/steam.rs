@@ -93,7 +93,7 @@ pub fn post(app: &Arc<Launcher>, path: &str, data: &Value) -> Option<Result<Valu
         "/api/updates/check-startup" => {
             let a = crate::launcher_update::check_on_startup(app);
             if a.is_ok() {
-                let _ = crate::fenix_update::check(app, true);
+                let _ = crate::fenix_update::check(app, false);
             }
             a
         }

@@ -137,11 +137,23 @@ pub fn snapshot(app: &Launcher) -> Value {
                 );
             } else {
                 host_check()?;
-                bundle::runner_variant(&root.join("runner"), false)?;
+                if !owned {
+                    bundle::runner_variant(&root.join("runner"), false)?;
+                }
                 value["state"] = json!("available");
             }
-            let idle = wine_processes::idle(&prefix).is_ok();
-            let (fenix_running, game_running) = wine_processes::status(&prefix);
+            let (idle, fenix_running, game_running) = if owned {
+                (false, false, true)
+            } else {
+                match wine_processes::snapshot(&prefix) {
+                    Ok(procs) => (
+                        !procs.any(None),
+                        procs.any(Some(wine_processes::FENIX)),
+                        procs.any(Some(wine_processes::GAMES)),
+                    ),
+                    Err(_) => (false, false, false),
+                }
+            };
             let interactive = job["state"] == "running"
                 && job["app_exited"] != true
                 && ["installer", "open", "manager", "repair"]

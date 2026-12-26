@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::AtomicBool,
+    sync::{OnceLock, atomic::AtomicBool},
     time::Duration,
 };
 pub type Environment = BTreeMap<String, String>;
@@ -26,20 +26,24 @@ pub fn settings(root: &Path) -> Result<String> {
     Ok(value["nvidia_mode"].as_str().unwrap_or("auto").into())
 }
 pub fn nvidia_present() -> bool {
-    std::fs::read_dir("/sys/bus/pci/devices")
-        .ok()
-        .is_some_and(|entries| {
-            entries.filter_map(|v| v.ok()).any(|entry| {
-                let number = |name| {
-                    std::fs::read_to_string(entry.path().join(name))
-                        .ok()
-                        .and_then(|v| {
-                            u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()
-                        })
-                };
-                number("vendor") == Some(0x10de) && number("class").is_some_and(|v| v >> 16 == 3)
+    static PRESENT: OnceLock<bool> = OnceLock::new();
+    *PRESENT.get_or_init(|| {
+        std::fs::read_dir("/sys/bus/pci/devices")
+            .ok()
+            .is_some_and(|entries| {
+                entries.filter_map(|v| v.ok()).any(|entry| {
+                    let number = |name| {
+                        std::fs::read_to_string(entry.path().join(name))
+                            .ok()
+                            .and_then(|v| {
+                                u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()
+                            })
+                    };
+                    number("vendor") == Some(0x10de)
+                        && number("class").is_some_and(|v| v >> 16 == 3)
+                })
             })
-        })
+    })
 }
 pub fn mode_summary(mode: &str) -> (&'static str, &'static str) {
     match mode {

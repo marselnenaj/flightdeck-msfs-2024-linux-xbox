@@ -417,6 +417,13 @@ fn idle_polling_slows_down_but_work_and_reconnect_stay_responsive() {
     app = fixture();
     app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("running");
     assert_eq!(app.poll_interval(), Duration::from_secs(10));
+    app.snapshot.get_mut("status").expect("status")["setup"] =
+        json!({"busy":true,"game_session":true});
+    assert_eq!(app.poll_interval(), Duration::from_secs(10));
+    let _ = app.update(Message::WindowFocus(false));
+    assert_eq!(app.poll_interval(), Duration::from_secs(30));
+    let _ = app.update(Message::WindowFocus(true));
+    assert_eq!(app.poll_interval(), Duration::from_secs(10));
     app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("starting");
     assert_eq!(app.poll_interval(), Duration::from_secs(2));
     app.snapshot.get_mut("status").expect("status")["game"]["state"] = json!("stopping");
