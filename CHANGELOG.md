@@ -21,9 +21,11 @@ The full release history and detailed release notes are maintained in
   Navigraph OAuth forwarding, serialize live SayIntentions launch, fix
   child-before-wineserver cleanup order, clean up orphaned GSX staging trees on
   recovery, verify both 64-bit/32-bit HKLM views in SayIntentions WebView2
-  policy checks, and launch Xbox/Store builds from a standard
+  policy checks, launch Xbox/Store builds from a standard
   `XboxGames/<Title>/Content` view path & working directory for companion
-  bridges such as ChasePlane.
+  bridges such as ChasePlane, and update the Store license broker
+  (`compat-v0.3.25`) so retired/unlisted pre-order SKUs (such as MSFS 2020
+  SKU `0017`) no longer abort valid license checks with `"unsupported"`.
 - **0.3.24** (24 December 2026) — Eliminate periodic in-flight FPS drops /
   stutters caused by background Flightdeck polling while MSFS is running:
   replace `steam_companions`' 4x/sec `/proc/*/environ` scans (which contended

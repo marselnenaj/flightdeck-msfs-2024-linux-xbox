@@ -40,6 +40,12 @@
     in `sayintentions::webview2_policy_ready`, serialize `open_client_live`,
     terminate interactive child processes before `profile.stop()`, and move
     `/proc` scans out of `app.lock()` in `sayintentions::start("stop")`.
+  - Update the native Store license broker (`compat-v0.3.25`,
+    `compat/patches/xodus-broker.patch` -> `store_license.rs`) to skip retired
+    or unlisted SKUs (such as MSFS 2020's original pre-order SKU `0017`) when a
+    valid released SKU (`0010`) is signed alongside them, fixing `"unsupported"`
+    / "Insert Game Disc" errors on older MSFS 2020 accounts while staying
+    fail-closed when no valid SKU is present.
   - Launch Xbox/Microsoft Store builds from a standard
     `XboxGames/<Title>/Content` view path and working directory inside the
     per-launch view (`native/loader.rs`), so Store-aware companion bridges

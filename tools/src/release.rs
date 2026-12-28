@@ -37,13 +37,13 @@ impl Pins {
             previous_base: "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/v0.3.21/",
             previous_sha: "64a410c33f3479218ceaa836ded942e2b103cd358101598164391590060d2c3e",
             native_source_base: Some(
-                "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.15/",
+                "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/releases/download/compat-v0.3.25/",
             ),
-            native_sha: "938ab3563307aae0b4bc9dbc0ea7856eaf70c29f973d1425844370e2eb84f5ed",
+            native_sha: "82c8e546ff66f9aa180578f94a370f5cd64dcc200687c7d79b4db6d2696d203f",
             sources: [
                 (
-                    "flightdeck-native-sources-0.3.15.tar.gz",
-                    "8c55228de24b5ae3014706329b77df5e14fd438c22643fe5a4b4154e4a7bb24b",
+                    "flightdeck-native-sources-0.3.25.tar.gz",
+                    "3cc37626f3f3c51573f2abfec27c304fd9954b44ac1e1efc7ffcd03ecbb4f04b",
                 ),
                 (
                     "flightdeck-dxvk-0.1.11-sources.tar.gz",

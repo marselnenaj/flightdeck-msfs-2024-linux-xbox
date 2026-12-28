@@ -17663,7 +17663,7 @@ new file mode 100644
 index 0000000..f080bfc
 --- /dev/null
 +++ w/crates/xodus-service/src/store_license.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,382 @@
 +//! Genuine PC full-game licenses from Microsoft-signed v8 tokens. No inventory,
 +//! trial emulation, offline fallback, token refresh writes or purchase operations.
 +#[path="store_license/verified_token.rs"]pub(crate) mod verified_token;
@@ -17854,6 +17854,7 @@ index 0000000..f080bfc
 +    let mut candidates=Vec::new();let mut ineligible=false;
 +    for grant in verified.products.iter().filter(|p|p.product_id==*target && p.ends_at>now) {
 +        let matching=skus.iter().filter(|s|s["Sku"]["SkuId"].as_str()==Some(&grant.sku_id)).collect::<Vec<_>>();
++        if matching.is_empty() {ineligible=true;continue;}
 +        if matching.len()!=1 {return Err(Status::Unsupported);}
 +        let sku=&matching[0]["Sku"];let props=&sku["Properties"];
 +        // Microsoft signs every SKU the account holds for a product, so a
@@ -17904,6 +17905,7 @@ index 0000000..f080bfc
 +        if licensed.ends_at<=now {continue;}
 +        unexpired=true;
 +        let matches:Vec<_>=skus.iter().filter(|s|s["Sku"]["SkuId"].as_str()==Some(licensed.sku_id.as_str())).collect();
++        if matches.is_empty() {continue;}
 +        if matches.len()!=1 {return Err(Status::Unsupported);}
 +        let sku=&matches[0]["Sku"];let properties=&sku["Properties"];
 +        if sku["SkuType"].as_str()!=Some("full") || properties["IsTrial"].as_bool()!=Some(false)
@@ -18010,6 +18012,22 @@ index 0000000..f080bfc
 +            verified_token::Product{product_id:"OTHER1234567".into(),sku_id:"0001".into(),ends_at:500}];
 +        assert_eq!(map_verified_license(&v,&c,&r,100).unwrap().sku_store_id,"OTHER1234567/0001");
 +        v.products.retain(|p|p.sku_id=="0002");
++        assert!(matches!(map_verified_license(&v,&c,&r,100),Err(Status::Unsupported)));
++    }
++    #[test]
++    fn unlisted_sku_does_not_hide_a_valid_full_or_durable_grant() {
++        // Older/pre-order MSFS 2020 accounts can carry a retired SKU (e.g. 0017)
++        // alongside the active full SKU (0010) after Microsoft removes the old
++        // SKU from DisplayCatalog. Skip unlisted SKUs rather than aborting, while
++        // keeping a sole unlisted SKU fail-closed as Unsupported.
++        let full=map_full_license(&[product("0017",200),product("0001",200)],&catalogue(),&request(),1).unwrap();
++        assert_eq!(full.sku_store_id,"ABCD1234EFGH/0001");
++        assert!(matches!(map_full_license(&[product("0017",200)],&catalogue(),&request(),1),Err(Status::Unsupported)));
++        let (r,c,mut v)=durable_fixture();
++        v.products=vec![verified_token::Product{product_id:"OTHER1234567".into(),sku_id:"0017".into(),ends_at:500},
++            verified_token::Product{product_id:"OTHER1234567".into(),sku_id:"0001".into(),ends_at:500}];
++        assert_eq!(map_verified_license(&v,&c,&r,100).unwrap().sku_store_id,"OTHER1234567/0001");
++        v.products.retain(|p|p.sku_id=="0017");
 +        assert!(matches!(map_verified_license(&v,&c,&r,100),Err(Status::Unsupported)));
 +    }
 +    #[test]
