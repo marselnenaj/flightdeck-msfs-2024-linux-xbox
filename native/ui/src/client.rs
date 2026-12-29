@@ -154,6 +154,9 @@ impl Client {
         let status = self.request("status", language, None, None).await?;
         let context = status["runtime"]["path"].as_str().unwrap_or("").to_string();
         let mut result = Snapshot::from([("status", status)]);
+        if keys.is_empty() {
+            return Ok(result);
+        }
         let mut tasks = tokio::task::JoinSet::new();
         for key in keys {
             if !RESOURCES.contains(&key) && !["proton/discover", "setup/discover"].contains(&key) {

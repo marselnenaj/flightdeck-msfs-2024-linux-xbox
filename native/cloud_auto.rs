@@ -451,7 +451,7 @@ fn run(
                     break code;
                 }
                 drop(s);
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(std::time::Duration::from_millis(250));
             };
             start = Instant::now();
             phase = "after_exit".into();

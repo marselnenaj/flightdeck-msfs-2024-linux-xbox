@@ -93,6 +93,7 @@ pub fn apply(root: &Path, env: &mut BTreeMap<String, String>) -> Result<Option<f
     );
     set_if_unset(env, "MESA_SHADER_CACHE_MAX_SIZE", mesa_max_size(gib));
     set_if_unset(env, "__GL_SHADER_DISK_CACHE", "1".into());
+    set_if_unset(env, "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1".into());
     set_if_unset(
         env,
         "__GL_SHADER_DISK_CACHE_PATH",

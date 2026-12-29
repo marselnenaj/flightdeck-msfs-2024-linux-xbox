@@ -405,18 +405,17 @@ impl Launcher {
         }
         let mut s = self.lock();
         Self::poll(&mut s);
-        let checks = runtime::checks(s.runtime.as_deref());
-        let ready = checks.iter().all(|v| v["ok"] == true);
-        let game = s
-            .runtime
-            .as_deref()
-            .map(Game::for_runtime)
-            .transpose()
-            .ok()
-            .flatten()
-            .unwrap_or(Game::Msfs2024);
-        let state = if s.process.is_some() {
-            if s.stopping {
+        let runtime = s.runtime.clone();
+        let known = s.known.clone();
+        let vr = crate::vr::launcher_snapshot(&s);
+        let managed = s.process.is_some();
+        let stopping = s.stopping;
+        let started_at = s.started_at.clone();
+        let exit_code = s.exit_code;
+        let active_busy = s.active.is_some();
+        let closing = s.closing;
+        let state = if managed {
+            if stopping {
                 "stopping"
             } else if s.started.is_some_and(|v| v.elapsed().as_secs() < 15) {
                 "starting"
@@ -428,12 +427,21 @@ impl Launcher {
         } else {
             "stopped"
         };
-        let idle = state == "stopped" && s.active.is_none() && !s.closing;
+        let idle = state == "stopped" && !active_busy && !closing;
         let cloud = crate::cloud_sync::automatic(&s);
         let automatic = cloud["enabled"] == true;
-        let game_session =
-            s.active.as_ref().is_some_and(|a| a.kind == "cloud-auto") && s.process.is_some();
-        json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":s.runtime.is_some(),"path":s.runtime.as_ref().map(|v|v.to_string_lossy().into_owned()).unwrap_or_default(),"ready":ready,"checks":checks,"game_id":game.id(),"game_name":game.name()},"versions":runtime::versions(s.runtime.as_deref(),&s.known),"graphics":crate::graphics::snapshot(s.runtime.as_deref()),"vr":crate::vr::launcher_snapshot(&s),"game":{"state":state,"managed":s.process.is_some(),"can_start":ready&&idle,"can_stop":s.process.is_some()&&!s.stopping,"started_at":s.started_at,"exit_code":s.exit_code},"saves":runtime::saves(s.runtime.as_deref(),idle),"setup":{"busy":s.active.is_some(),"game_session":game_session},"cloud":cloud,"support":{"level":"experimental","cloud_saves":automatic,"cloud_sync":if automatic{"automatic"}else{"local"},"automatic_cloud_sync":automatic}})
+        let game_session = s.active.as_ref().is_some_and(|a| a.kind == "cloud-auto") && managed;
+        drop(s);
+        let checks = runtime::checks(runtime.as_deref());
+        let ready = checks.iter().all(|v| v["ok"] == true);
+        let game = runtime
+            .as_deref()
+            .map(Game::for_runtime)
+            .transpose()
+            .ok()
+            .flatten()
+            .unwrap_or(Game::Msfs2024);
+        json!({"app":{"name":"Flightdeck","version":crate::VERSION},"runtime":{"configured":runtime.is_some(),"path":runtime.as_ref().map(|v|v.to_string_lossy().into_owned()).unwrap_or_default(),"ready":ready,"checks":checks,"game_id":game.id(),"game_name":game.name()},"versions":runtime::versions(runtime.as_deref(),&known),"graphics":crate::graphics::snapshot(runtime.as_deref()),"vr":vr,"game":{"state":state,"managed":managed,"can_start":ready&&idle,"can_stop":managed&&!stopping,"started_at":started_at,"exit_code":exit_code},"saves":runtime::saves(runtime.as_deref(),idle),"setup":{"busy":active_busy,"game_session":game_session},"cloud":cloud,"support":{"level":"experimental","cloud_saves":automatic,"cloud_sync":if automatic{"automatic"}else{"local"},"automatic_cloud_sync":automatic}})
     }
     pub fn reserve(
         self: &Arc<Self>,

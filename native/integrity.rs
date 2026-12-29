@@ -5,12 +5,15 @@ use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::Read,
     os::unix::fs::MetadataExt,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const UNAVAILABLE: &str = "Vollständiger Download-Prüfnachweis fehlt oder ist ungültig. Eine vollständige Reparatur ist erforderlich.";
@@ -172,8 +175,64 @@ pub fn installed_identity(
         }
     }
 }
+type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
+static AVAILABLE_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, (FileStamp, FileStamp)>>> =
+    OnceLock::new();
+
 pub fn available(game: &Path) -> bool {
-    Baseline::open(game).is_ok()
+    let Ok(canonical) = game.canonicalize() else {
+        return false;
+    };
+    let journal = canonical.join(".xodus-resume");
+    let stamps =
+        file_stamp(&journal.join("integrity.json")).zip(file_stamp(&journal.join("package.json")));
+    if let Some(stamps) = stamps {
+        let hit = AVAILABLE_CACHE
+            .get_or_init(Default::default)
+            .lock()
+            .ok()
+            .is_some_and(|cache| cache.get(&canonical) == Some(&stamps));
+        if hit {
+            // Still verify the shared lock fail-closed so an active install or
+            // repair holding an exclusive lock never sees a stale true.
+            if let Ok(root) = files::directory(&canonical, false)
+                && let Ok(dir) = files::open_at(&root, ".xodus-resume", true, true)
+                && let Ok(lock) = files::open_at(&dir, "lock", false, false)
+                && flock(&lock, FlockOperation::NonBlockingLockShared).is_ok()
+            {
+                return true;
+            }
+        }
+    }
+    let ok = Baseline::open(&canonical).is_ok();
+    if let Ok(mut cache) = AVAILABLE_CACHE.get_or_init(Default::default).lock() {
+        if ok && let Some(stamps) = stamps {
+            if cache.len() >= 8 && !cache.contains_key(&canonical) {
+                cache.clear();
+            }
+            cache.insert(canonical, stamps);
+        } else {
+            cache.remove(&canonical);
+        }
+    }
+    ok
 }
 pub fn verify(game: &Path, cancel: &AtomicBool, mut notify: impl FnMut(&Report)) -> Result<Report> {
     let baseline = Baseline::open(game).map_err(|_| Error::Invalid(UNAVAILABLE))?;

@@ -107,8 +107,11 @@ pub fn game_environment(root: &Path, mut env: Environment) -> Result<Environment
     crate::shader_cache::apply(root, &mut env)?;
     // At this level the renderer names its version, the device it created
     // and each swapchain: a few lines per session. Without them the log of a
-    // Direct3D 11 game cannot show whether anything was ever drawn.
+    // Direct3D 11 game cannot show whether anything was ever drawn. Keep
+    // DXVK_LOG_PATH=none so DXVK does not write extra per-process .log files
+    // into the ephemeral launch view (stderr already goes to game.log).
     env.entry("DXVK_LOG_LEVEL".into()).or_insert("info".into());
+    env.entry("DXVK_LOG_PATH".into()).or_insert("none".into());
     env.entry("VKD3D_DEBUG".into()).or_insert("warn".into());
     let old = env
         .get("WINEDLLOVERRIDES")
@@ -448,7 +451,7 @@ pub fn run_with_state(root: &Path, lease: Option<i32>, state_dir: &Path) -> Resu
             // beyond the kept start and end is given back every few seconds.
             if checked.elapsed()>=Duration::from_secs(10){checked=Instant::now();for log in &mut logs{log.enforce();}}
             if let Some(watch)=fenix_watch.as_mut(){watch.poll();}
-            let stop=tokio::select!{_ = term.recv()=>true,_ = interrupt.recv()=>true,_ = tokio::time::sleep(Duration::from_millis(50))=>false};if stop{stop_group(game)?;break game.wait()?;}};
+            let stop=tokio::select!{_ = term.recv()=>true,_ = interrupt.recv()=>true,_ = tokio::time::sleep(Duration::from_millis(250))=>false};if stop{stop_group(game)?;break game.wait()?;}};
         let code=status.code().unwrap_or_else(||128+status.signal().unwrap_or(1));println!("MSFS process ended with status {code}. Log: {}/game.log",run.display());Ok(code.clamp(0,255) as u8)
     })
 }

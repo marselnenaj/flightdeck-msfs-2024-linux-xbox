@@ -96,51 +96,67 @@ impl App {
             self.status()["game"]["state"].as_str(),
             Some("running" | "external")
         );
+        let unfocused_flight = game_running
+            && !self.focused
+            && self.snapshot.contains_key("status")
+            && (!self.reserved() || yes(&self.status()["setup"], "game_session"))
+            && !model::active(&self.data("launcher-update")["job"]);
         let heavy = !game_running
             && (self.poll_interval() >= Duration::from_secs(10)
                 || self.poll_count.is_multiple_of(5));
         self.poll_count = self.poll_count.wrapping_add(1);
-        let mut keys = vec!["setup", "launcher-update", "installations"];
-        match self.page {
-            Page::Overview => keys.extend(["game-update", "fenix"]),
-            Page::Setup => {
-                keys.extend(["proton", "maintenance"]);
-                if self.is_steam() {
+        let mut keys = if unfocused_flight {
+            Vec::new()
+        } else {
+            vec!["setup", "launcher-update", "installations"]
+        };
+        if !unfocused_flight {
+            match self.page {
+                Page::Overview => {
                     keys.push("fenix");
-                }
-                for key in ["proton/discover", "setup/discover"] {
-                    if !self.discoveries.contains_key(key) {
-                        keys.push(key);
+                    if !game_running || !self.snapshot.contains_key("game-update") {
+                        keys.push("game-update");
                     }
                 }
-            }
-            Page::Updates => keys.extend(["game-update", "fenix"]),
-            Page::Saves => keys.push("cloud-saves"),
-            Page::Mods => {
-                keys.extend([
-                    "fenix",
-                    "gsx",
-                    "navigraph",
-                    "orbx",
-                    "mobiflight",
-                    "sayintentions",
-                ]);
-                if heavy
-                    || !self.snapshot.contains_key("mods")
-                    || model::active(&self.data("mods")["job"])
-                    || self.data("mods")["job"]["state"] == "ready"
-                {
-                    keys.push("mods");
+                Page::Setup => {
+                    keys.extend(["proton", "maintenance"]);
+                    if self.is_steam() {
+                        keys.push("fenix");
+                    }
+                    for key in ["proton/discover", "setup/discover"] {
+                        if !self.discoveries.contains_key(key) {
+                            keys.push(key);
+                        }
+                    }
                 }
-            }
-            Page::Credits => {}
-            Page::Diagnostics => {
-                keys.push("store-check");
-                if self.is_steam() {
-                    keys.push("fenix");
+                Page::Updates => keys.extend(["game-update", "fenix"]),
+                Page::Saves => keys.push("cloud-saves"),
+                Page::Mods => {
+                    keys.extend([
+                        "fenix",
+                        "gsx",
+                        "navigraph",
+                        "orbx",
+                        "mobiflight",
+                        "sayintentions",
+                    ]);
+                    if heavy
+                        || !self.snapshot.contains_key("mods")
+                        || model::active(&self.data("mods")["job"])
+                        || self.data("mods")["job"]["state"] == "ready"
+                    {
+                        keys.push("mods");
+                    }
                 }
-                if heavy || !self.snapshot.contains_key("diagnostics") {
-                    keys.extend(["diagnostics", "problem-reports"]);
+                Page::Credits => {}
+                Page::Diagnostics => {
+                    keys.push("store-check");
+                    if self.is_steam() {
+                        keys.push("fenix");
+                    }
+                    if heavy || !self.snapshot.contains_key("diagnostics") {
+                        keys.extend(["diagnostics", "problem-reports"]);
+                    }
                 }
             }
         }
@@ -181,7 +197,12 @@ impl App {
         self.startup_retry = false;
     }
     pub(crate) fn startup_due(&self, now: std::time::Instant) -> bool {
+        let game_active = matches!(
+            self.status()["game"]["state"].as_str(),
+            Some("running" | "external" | "starting" | "stopping")
+        );
         !self.restarting
+            && !game_active
             && self.startup_inflight.is_none()
             && (!self.startup_checked
                 || self.startup_attempt.is_some_and(|attempt| {

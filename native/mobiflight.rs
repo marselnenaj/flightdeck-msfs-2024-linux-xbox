@@ -14,17 +14,51 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Seek, Write},
-    os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
+
+type DigestStamp = (u64, u64, u64, i64, i64, i64, i64);
+
+fn cached_digest(path: &Path) -> Result<String> {
+    static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, (DigestStamp, String)>>> = OnceLock::new();
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return tx::digest(path);
+    }
+    let stamp: DigestStamp = (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    );
+    let key = path.to_path_buf();
+    if let Ok(cache) = CACHE.get_or_init(Default::default).lock()
+        && let Some((cached_stamp, digest)) = cache.get(&key)
+        && *cached_stamp == stamp
+    {
+        return Ok(digest.clone());
+    }
+    let digest = tx::digest(path)?;
+    if let Ok(mut cache) = CACHE.get_or_init(Default::default).lock() {
+        if cache.len() >= 16 && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, (stamp, digest.clone()));
+    }
+    Ok(digest)
+}
 
 const PROGRAM: &str = "drive_c/Flightdeck MobiFlight";
 const EXE: &str = "MFConnector.exe";
@@ -737,8 +771,8 @@ pub fn snapshot(app: &Launcher) -> Value {
         let spec = lock()?;
         value["available_version"] = spec["version"].clone();
         value["version"] = if program.as_ref().is_some_and(|p| {
-            tx::digest(&p.join(EXE)).is_ok_and(|v| spec["executable_sha256"] == v)
-                && tx::digest(&p.join("MFConnector.dll"))
+            cached_digest(&p.join(EXE)).is_ok_and(|v| spec["executable_sha256"] == v)
+                && cached_digest(&p.join("MFConnector.dll"))
                     .is_ok_and(|v| spec["application_sha256"] == v)
         }) {
             spec["version"].clone()

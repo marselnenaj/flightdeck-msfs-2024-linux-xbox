@@ -8,8 +8,16 @@
   `native/steam_fenix.rs`, `native/display_refresh.rs`, `native/graphics.rs`):
   - Expose `setup.game_session` on Xbox `cloud-auto` flights so the UI does not
     stay stuck on 2-second polling throughout the entire flight; slow unfocused
-    in-flight UI polling to 30 seconds (focused stays 10s, launch/stop/sync
-    stay 2s, window focus refreshes immediately).
+    in-flight UI polling to 30-second status-only heartbeats (focused stays 10s,
+    launch/stop/sync stay 2s, window focus refreshes immediately), suppress
+    30-second `check-startup` retries while the simulator runs, release
+    `Mutex<State>` before filesystem checks in `/api/status`, cache
+    `integrity::available()` and MobiFlight binary digests by file metadata,
+    and coarsen child wait loops in `loader.rs`/`supervisor.rs`/`cloud_auto.rs`
+    to 250 ms.
+  - Add `__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1`, `DXVK_LOG_PATH=none`, and
+    `WINE_NTSYNC` live-session sync matching (`native/shader_cache.rs`,
+    `native/supervisor.rs`, `native/wine_processes.rs`).
   - Suppress automatic `diagnostics` (live `vkCreateInstance` Vulkan GPU probes
     and 32 MiB `game.log` reads) and heavy `mods` directory scans during
     background ticks while MSFS is running.

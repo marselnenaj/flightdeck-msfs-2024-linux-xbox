@@ -473,6 +473,7 @@ pub fn stop_named_live(prefix: &Path, names: &[&str], timeout: Duration) -> Resu
 const SYNC_KEYS: &[&str] = &[
     "WINEFSYNC",
     "WINEESYNC",
+    "WINE_NTSYNC",
     "PROTON_NO_FSYNC",
     "PROTON_NO_ESYNC",
     "PROTON_NO_NTSYNC",
