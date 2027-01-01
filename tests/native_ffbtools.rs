@@ -43,3 +43,18 @@ fn device_rule_is_limited_to_flitesim_products_and_the_local_session() {
     assert!(ffbtools::UDEV_RULE.contains("572c|573[2-9a-e]"));
     assert!(ffbtools::UDEV_RULE.contains("uaccess") && !ffbtools::UDEV_RULE.contains("MODE"));
 }
+#[test]
+fn an_unknown_hidapi_is_never_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let program = temp.path().join("app");
+    files::private_dir(&program).unwrap();
+    let path = program.join("hidapi.dll");
+    files::atomic(&path, b"future vendor release").unwrap();
+    let backup = temp.path().join("backup");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    assert_eq!(ffbtools::HIDAPI.state(&path), "unsupported");
+    assert!(ffbtools::HIDAPI.apply(&program, &backup, &cancel).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"future vendor release");
+    assert!(!backup.exists());
+    assert!(!ffbtools::HIDAPI.verified_payload(b"MZ untrusted patch"));
+}

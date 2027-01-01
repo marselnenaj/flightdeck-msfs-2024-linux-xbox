@@ -48,6 +48,13 @@ their corresponding source archive. Mono.Cecil 0.11.6 is MIT-licensed build tool
 it is not loaded by the launcher. The official MIT-licensed MobiFlight application
 and its WASM module are downloaded separately, with their original files preserved.
 
+## FFBTools HID compatibility payload
+
+Development builds may embed a modified hidapi 0.14.0 DLL (Alan Ott, Signal 11
+Software and the libusb/hidapi team, used under its BSD-style license) through the
+`bundled-ffbtools` feature. The license, patch, source and output pins are in
+[ffbtools/](ffbtools/README.md). FliteSim's FFBTools is downloaded separately.
+
 ## Wine GStreamer system-memory module and queue tests
 
 The separately loaded Wine media module includes OnlyCrayZ-Labs’ 2026

@@ -1,0 +1,52 @@
+--- a/windows/hid.c
++++ b/windows/hid.c
+@@ -659,6 +659,16 @@
+ 		}
+ 	}
+ end:
++	/* Wine names the parent bus WINEBUS, not USB, so the checks above never see
++	   its interface number. Wine does keep the MI_ token in the interface path. */
++	if (dev->interface_number == -1) {
++		wchar_t *path = _wcsdup(interface_path);
++		if (path) {
++			hid_internal_towupper(path);
++			dev->interface_number = hid_internal_extract_int_token_value(path, L"&MI_");
++			free(path);
++		}
++	}
+ 	free(device_id);
+ 	free(compatible_ids);
+ }
+@@ -1120,9 +1130,21 @@
+ 			/* See if there is any data yet. */
+ 			res = WaitForSingleObject(ev, milliseconds);
+ 			if (res != WAIT_OBJECT_0) {
+-				/* There was no data this time. Return zero bytes available,
+-				   but leave the Overlapped I/O running. */
+-				return 0;
++				/* There was no data this time. Do not leave the read pending: under
++				   Wine, if the thread that started it exits, the event is signalled
++				   but the result never is, and the next read waits forever. Reports
++				   that arrive between reads are queued by the HID class driver. */
++				CancelIoEx(dev->device_handle, &dev->ol);
++				res = GetOverlappedResult(dev->device_handle, &dev->ol, &bytes_read, TRUE/*wait*/);
++				if (!res) {
++					dev->read_pending = FALSE;
++					if (GetLastError() == ERROR_OPERATION_ABORTED)
++						return 0;
++					register_winapi_error(dev, L"hid_read_timeout/CancelIoEx");
++					return -1;
++				}
++				/* A report arrived just before the cancellation. */
++				goto read_complete;
+ 			}
+ 		}
+ 
+@@ -1131,6 +1153,7 @@
+ 		   data has been copied to the data[] array which was passed to ReadFile(). */
+ 		res = GetOverlappedResult(dev->device_handle, &dev->ol, &bytes_read, TRUE/*wait*/);
+ 	}
++read_complete:
+ 	/* Set pending back to false, even if GetOverlappedResult() returned error. */
+ 	dev->read_pending = FALSE;
+ 

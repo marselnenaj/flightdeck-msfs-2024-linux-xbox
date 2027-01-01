@@ -7,6 +7,7 @@ use crate::{
     addon_apps::{self, Profile},
     backend::{Context, Launcher, string},
     bootstrap,
+    dll_patch::DllPatch,
     error::require,
     fenix, files, mobiflight, navigraph, owned_tree, runtime, transaction as tx, wine_processes,
     winebus,
@@ -52,6 +53,22 @@ pub(crate) const DEVICES: winebus::Devices = winebus::Devices {
 };
 pub const UDEV_RULE: &str = "# FliteSim HID access for the active local desktop session.\nSUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"0483\", ATTRS{idProduct}==\"572c|573[2-9a-e]\", TAG+=\"uaccess\"\n";
 
+/// FFBTools' hidapi 0.14.0 rebuilt for Wine: it finds the yoke's control
+/// interface and no longer hangs on a read started by a finished thread.
+pub const HIDAPI: DllPatch = DllPatch {
+    file: "hidapi.dll",
+    asset: "ffbtools/hidapi.dll",
+    original: "ebeb835e2b4530ed68843f19d6a2604c51772e3c26e7f542fde194075f82d9b4",
+    patched: "94cdebf821bf4ae31eac91f8bb5e41a44f9ebab399579e7d645c62a71b01de2d",
+    bytes: 59904,
+    missing_payload: "Die geprüfte FFBTools-HID-Komponente fehlt in dieser Flightdeck-Version.",
+    invalid_payload: "Die FFBTools-HID-Komponente hat eine ungültige Prüfsumme.",
+    unsupported: "Diese hidapi-Version wird vom geprüften FFBTools-HID-Fix noch nicht unterstützt. Die DLL bleibt unverändert.",
+    damaged_backup: "Die FFBTools-HID-Sicherung ist beschädigt.",
+    changed: "Die FFBTools-Dateien wurden während der Vorbereitung verändert.",
+};
+const BACKUP: &str = "private/ffbtools-hid-backup";
+
 fn lock() -> Result<Value> {
     Ok(serde_json::from_str(include_str!(
         "../compat/ffbtools.lock.json"
@@ -67,9 +84,12 @@ pub fn manager(prefix: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 fn install(ctx: &Context, profile: &Profile) -> Result<()> {
-    if manager(&profile.prefix)?.is_some() {
+    if let Some(program) = manager(&profile.prefix)? {
+        HIDAPI.apply(&program, &profile.root.join(BACKUP), &ctx.cancel)?;
         return configure_hid(ctx, profile);
     }
+    // Fail before downloading if this build lacks its verified payload.
+    HIDAPI.payload()?;
     let target = profile.prefix.join(PROGRAM);
     require(
         !files::exists(&target),
@@ -106,6 +126,7 @@ fn install(ctx: &Context, profile: &Profile) -> Result<()> {
                 == string(&spec, "executable_sha256")?,
             INVALID,
         )?;
+        HIDAPI.apply(&program, &profile.root.join(BACKUP), &ctx.cancel)?;
         files::atomic_json(
             &program.join(RECEIPT),
             &json!({"format":1,"archive_sha256":spec["archive_sha256"],"version":spec["version"],"prefix_id":fenix::identity(&profile.prefix)?}),
@@ -194,7 +215,7 @@ pub fn device_access() -> Value {
 pub fn snapshot(app: &Launcher) -> Value {
     let (selected, context, (busy, playing, closing, job)) =
         addon_apps::snapshot_context(app, "ffbtools");
-    let mut value = json!({"state":"unavailable","runtime_path":context,"installed":false,"startup":false,"running":false,"idle":false,"can_change":false,"can_stop":false,"busy":busy||playing,"job":job,"message":"","device_access":device_access(),"verified_in_simulator":false});
+    let mut value = json!({"state":"unavailable","runtime_path":context,"installed":false,"hid_fix":"missing","payload_available":HIDAPI.payload().is_ok(),"startup":false,"running":false,"idle":false,"can_change":false,"can_stop":false,"busy":busy||playing,"job":job,"message":"","device_access":device_access(),"verified_in_simulator":false});
     let result = (|| -> Result<()> {
         let profile = selected?;
         value["profile_token"] = json!(profile.revision);
@@ -220,6 +241,10 @@ pub fn snapshot(app: &Launcher) -> Value {
             Value::Null
         };
         value["installed"] = json!(program.is_some());
+        let hid = program
+            .as_ref()
+            .map_or("missing", |p| HIDAPI.state(&p.join(HIDAPI.file)));
+        value["hid_fix"] = json!(hid);
         value["startup"] =
             json!(profile.enabled(STARTUP) && mobiflight::actual_startup(&profile, EXE));
         value["winebus"] = winebus::snapshot(&profile, &DEVICES);
@@ -241,6 +266,8 @@ pub fn snapshot(app: &Launcher) -> Value {
                 "FliteSim-HID ist durch eine vorhandene Geräte-Einstellung deaktiviert. Flightdeck erhält diese Auswahl.",
             Some("unsupported_runner") =>
                 "FliteSim-HID ist mit diesem Runner noch nicht geprüft; vorhandene Geräte-Einstellungen bleiben erhalten.",
+            _ if hid == "unsupported" =>
+                "Diese hidapi-Version wird nicht automatisch geändert. Flightdeck kann den Yoke-Zugriff damit nicht bestätigen.",
             _ =>
                 "FFBTools verwendet das ausgewählte MSFS-Profil. Prüfe Yoke und Verbindung im Simulator.",
         });
@@ -315,8 +342,12 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
                     "FFBTools wurde eingerichtet. Schließe den Yoke an und prüfe ihn in FFBTools und im Simulator."
                 }
                 "configure-hid" => {
-                    winebus::configure(ctx, &profile, &DEVICES)?;
-                    "Die FliteSim-Geräteliste wurde mit den vorhandenen Einstellungen zusammengeführt."
+                    let program = manager(&profile.prefix)?.ok_or(Error::Invalid(
+                        "Installiere zuerst FFBTools in diesem Windows-Profil.",
+                    ))?;
+                    HIDAPI.apply(&program, &profile.root.join(BACKUP), &ctx.cancel)?;
+                    configure_hid(ctx, &profile)?;
+                    "Der HID-Zugriff für FliteSim-Geräte wurde eingerichtet. Vorhandene Einstellungen bleiben erhalten."
                 }
                 "startup-enable" => {
                     configure_startup(&profile, true)?;
@@ -390,5 +421,30 @@ mod tests {
             tx::digest(&program.join(EXE)).expect("executable"),
             spec["executable_sha256"]
         );
+        assert_eq!(HIDAPI.state(&program.join(HIDAPI.file)), "required");
+        #[cfg(feature = "bundled-ffbtools")]
+        {
+            let backup = temp.path().join("backup");
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            HIDAPI
+                .apply(&program, &backup, &cancel)
+                .expect("known original patched");
+            assert_eq!(HIDAPI.state(&program.join(HIDAPI.file)), "ready");
+            assert_eq!(
+                tx::digest(&backup.join(format!("hidapi-{}.dll", HIDAPI.original)))
+                    .expect("original backup"),
+                HIDAPI.original
+            );
+            HIDAPI
+                .apply(&program, &backup, &cancel)
+                .expect("idempotent");
+        }
+    }
+    #[test]
+    fn the_compiled_pins_match_the_lock() {
+        let hidapi = &lock().expect("pins")["hidapi"];
+        assert_eq!(hidapi["original_sha256"], HIDAPI.original);
+        assert_eq!(hidapi["patched_sha256"], HIDAPI.patched);
+        assert_eq!(hidapi["patched_bytes"], HIDAPI.bytes);
     }
 }

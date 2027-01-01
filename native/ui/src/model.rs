@@ -751,10 +751,19 @@ impl App {
                     body["profile_token"] = json!(token);
                 }
                 match *op {
-                    "install" => ("ffbtools/install", change && !installed),
+                    "install" => (
+                        "ffbtools/install",
+                        change && !installed && yes(data, "payload_available"),
+                    ),
                     "configure-hid" => (
                         "ffbtools/configure-hid",
-                        change && data["winebus"]["state"] == "required",
+                        change
+                            && installed
+                            && if data["hid_fix"] == "required" {
+                                yes(data, "payload_available")
+                            } else {
+                                data["hid_fix"] == "ready" && data["winebus"]["state"] == "required"
+                            },
                     ),
                     "open" => ("ffbtools/open", change && installed),
                     "startup-enable" => ("ffbtools/startup-enable", change && installed),

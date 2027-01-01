@@ -116,6 +116,12 @@ const GROUPS: &[Group] = &[
                 url: "https://software.seekye.com/hidsharp",
             },
             Credit {
+                name: "libusb / hidapi",
+                de: "HID-Bibliothek von FFBTools. Flightdeck enthält eine getrennt gebaute, dokumentierte Kompatibilitätsänderung.",
+                en: "HID library used by FFBTools. Flightdeck includes a separately built, documented compatibility modification.",
+                url: "https://github.com/libusb/hidapi",
+            },
+            Credit {
                 name: "Mono.Cecil",
                 de: "MIT-lizenziertes Werkzeug für den reproduzierbaren HID-Build; nur für Maintainer erforderlich.",
                 en: "MIT-licensed tool for the reproducible HID build; required only by maintainers.",

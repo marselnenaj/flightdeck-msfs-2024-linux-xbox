@@ -8,6 +8,7 @@ mod distro;
 mod drivers;
 #[cfg(test)]
 mod entrypoint_tests;
+mod ffbtools;
 mod http;
 mod media;
 mod mobiflight;
@@ -57,6 +58,8 @@ enum Command {
         bundled_media: bool,
         #[arg(long)]
         bundled_mobiflight: bool,
+        #[arg(long)]
+        bundled_ffbtools: bool,
     },
     /// Run the workspace tests with private process visibility, as in CI.
     NativeTests,
@@ -64,6 +67,8 @@ enum Command {
     MediaBuild(media::Arguments),
     /// Build the pinned MobiFlight HID compatibility DLL from verified inputs.
     MobiflightBuild(mobiflight::Arguments),
+    /// Build the pinned FFBTools hidapi compatibility DLL from verified sources.
+    FfbtoolsBuild(ffbtools::Arguments),
     /// Exercise the native service with synthetic profiles over loopback HTTP.
     HttpContract {
         #[arg(long)]
@@ -220,15 +225,18 @@ fn run(command: Command) -> util::Result<u8> {
             toolchain,
             bundled_media,
             bundled_mobiflight,
+            bundled_ffbtools,
         } => build::native(
             &root,
             offline,
             toolchain.as_deref(),
             bundled_media,
             bundled_mobiflight,
+            bundled_ffbtools,
         ),
         Command::MediaBuild(args) => media::build(&root, &args),
         Command::MobiflightBuild(args) => mobiflight::build(&root, &args),
+        Command::FfbtoolsBuild(args) => ffbtools::build(&root, &args),
         Command::NativeTests => build::native_tests(&root),
         Command::HttpContract { binary } => contract::check(&binary),
         Command::Package {

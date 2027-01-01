@@ -113,8 +113,9 @@ jobs:
           build/media-caps
           build/flightdeck-tools media-build --download --sources build/media-inputs --work build/media-work --output build/media --jobs 2
           build/flightdeck-tools mobiflight-build --download --sources build/mobiflight-inputs --work build/mobiflight-work --output build/mobiflight
+          build/flightdeck-tools ffbtools-build --download --sources build/ffbtools-inputs --work build/ffbtools-work --output build/ffbtools
           cargo test --locked --features bundled-media --lib media_overlay
-          build/flightdeck-tools build-native --toolchain 1.98.0 --bundled-media --bundled-mobiflight
+          build/flightdeck-tools build-native --toolchain 1.98.0 --bundled-media --bundled-mobiflight --bundled-ffbtools
           cargo metadata --locked --filter-platform x86_64-unknown-linux-gnu --format-version 1 > build/cargo-metadata.json
           build/flightdeck-tools package \
             --binary target/release/flightdeck-rust \

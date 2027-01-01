@@ -84,7 +84,7 @@ pub fn verify_bundle(root: &Path, folder: &Path) -> Result<()> {
     )
 }
 
-fn unpack(bytes: &[u8], destination: &Path) -> Result<()> {
+pub(crate) fn unpack(bytes: &[u8], destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     const MAX_EXPANDED: u64 = 512 * 1024 * 1024;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(MAX_EXPANDED));

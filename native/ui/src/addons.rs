@@ -847,7 +847,9 @@ impl App {
         let installed = yes(data, "installed");
         let access = &data["device_access"];
         let connected = access["devices"].as_array().is_some_and(|d| !d.is_empty());
-        let hid_required = data["winebus"]["state"] == "required";
+        let hid_fix = s(data, "hid_fix");
+        let hid_required =
+            hid_fix == "required" || (hid_fix == "ready" && data["winebus"]["state"] == "required");
         let mut content = column![self.paragraph(self.tr(
             "FFBTools steuert FliteSim-Yokes mit Force Feedback wie den CLS-60. Flightdeck richtet die offizielle App und den HID-Zugriff im ausgewählten MSFS-Profil ein. Force Feedback im Simulator ist noch unbestätigt.",
             "FFBTools drives FliteSim force-feedback yokes such as the CLS-60. Flightdeck prepares the official app and HID access in the selected MSFS profile. Force feedback in the simulator is still unconfirmed.",
@@ -876,7 +878,7 @@ impl App {
                     (self.tr("App vorhanden", "App detected"), installed),
                     (
                         self.tr("HID-Zugriff", "HID access"),
-                        data["winebus"]["state"] == "ready",
+                        hid_fix == "ready" && data["winebus"]["state"] == "ready",
                     ),
                     (
                         self.tr("Gerät angeschlossen", "Device connected"),
@@ -884,6 +886,12 @@ impl App {
                     ),
                     (self.tr("Autostart", "Auto-start"), yes(data, "startup")),
                 ]));
+                if !yes(data, "payload_available") && hid_fix != "ready" {
+                    content = content.push(self.paragraph(self.tr(
+                        "Das FFBTools-HID-Paket ist in diesem Flightdeck-Build nicht enthalten.",
+                        "The FFBTools HID package is not bundled in this Flightdeck build.",
+                    )));
+                }
                 if !yes(data, "can_change") && !yes(data, "running") && !model::active(&data["job"])
                 {
                     content = content.push(self.paragraph(self.tr(

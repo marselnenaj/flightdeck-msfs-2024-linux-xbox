@@ -354,6 +354,19 @@ fn payload(root: &Path, inputs: &Inputs<'_>) -> Result<(Members, Value)> {
         )?);
         notice.extend_from_slice(b"\n");
         notice.extend(fs::read(root.join("compat/mobiflight/README.md"))?);
+        let ffbtools: Value = serde_json::from_str(&output(
+            Command::new(&binary).args(["--native-probe", "ffbtools-bundle"]),
+            "The FFBTools HID payload",
+        )?)?;
+        require(
+            ffbtools["bundled"] == true
+                && ffbtools["sha256"] == crate::ffbtools::lock(root)?["patched_sha256"],
+            "Full releases require the verified bundled-ffbtools feature",
+        )?;
+        notice.extend_from_slice(b"\nModified hidapi 0.14.0 compatibility DLL (BSD-3-Clause)\nThe copyright notice, full license, changes and rebuild instructions follow. FFBTools is downloaded separately from FliteSim.\n");
+        notice.extend(fs::read(root.join("compat/ffbtools/HIDAPI-LICENSE.txt"))?);
+        notice.extend_from_slice(b"\n");
+        notice.extend(fs::read(root.join("compat/ffbtools/README.md"))?);
     }
     let mut values = Members::new();
     values.insert("bin/flightdeck".into(), raw);

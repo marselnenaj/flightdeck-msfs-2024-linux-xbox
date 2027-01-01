@@ -11,7 +11,9 @@ mitverwenden.
 1. Die richtige Simulator-Installation wählen, MSFS und Begleitprogramme schließen.
 2. **FFBTools installieren** wählen. Flightdeck lädt FFBTools **3.4.7** von
    FliteSim, prüft Größe und SHA-256 und ergänzt nach einer Registry-Sicherung die
-   HID-Geräteliste dieses Profils um die FliteSim-Geräte.
+   HID-Geräteliste dieses Profils um die FliteSim-Geräte. Außerdem ersetzt es die
+   `hidapi.dll` von FFBTools durch eine unter Wine funktionierende Version und
+   behält eine Sicherung ([Details auf Englisch](../compat/ffbtools/README.md)).
 3. Den Gerätezugriff unter Linux wie unten beschrieben freigeben und den Yoke
    anschließen.
 4. **FFBTools öffnen** wählen und prüfen, ob der Yoke erkannt wird. Die Achsen im
@@ -43,8 +45,8 @@ STM32-Gerät freizugeben.
 
 ## Getesteter Umfang
 
-FFBTools 3.4.7 startet im Wine 11 des Xodus-Runners, zeigt seine Oberfläche und
-schließt die Gerätesuche ab. Die HID-Liste wird nur beim genau geprüften
-`winebus.sys` geändert; andere Runner werden gemeldet und bleiben unverändert.
-Geräteerkennung, Force Feedback und die SimConnect-Verbindung müssen noch mit einem
-echten Yoke geprüft werden.
+Mit einem echten CLS-60 (Firmware 3.2.0) im Wine 11 des Xodus-Runners erkennt
+FFBTools 3.4.7 den Yoke und folgt seinen Bewegungen mit rund 300 Positionsmeldungen
+pro Sekunde. Die HID-Liste wird nur beim genau geprüften `winebus.sys` geändert;
+andere Runner werden gemeldet und bleiben unverändert. Force Feedback im Simulator,
+die SimConnect-Verbindung und weitere FliteSim-Geräte müssen noch geprüft werden.

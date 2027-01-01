@@ -28,7 +28,7 @@ struct Arguments {
     language: Option<String>,
     #[arg(long)]
     refresh_components: bool,
-    #[arg(long, hide=true, value_parser=["host","graphics","display","vr","nvidia-directory","hip","media","media-bundle","mobiflight-bundle"])]
+    #[arg(long, hide=true, value_parser=["host","graphics","display","vr","nvidia-directory","hip","media","media-bundle","mobiflight-bundle","ffbtools-bundle"])]
     native_probe: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -309,6 +309,7 @@ fn main() -> ExitCode {
             "media" => Ok(flightdeck::native_probe::media()),
             "media-bundle" => Ok(flightdeck::media_overlay::payload_status()),
             "mobiflight-bundle" => Ok(flightdeck::hidsharp_patch::payload_status()),
+            "ffbtools-bundle" => Ok(flightdeck::ffbtools::HIDAPI.payload_status()),
             "graphics" => flightdeck::native_probe::graphics(),
             "vr" => Ok(flightdeck::native_probe::vr()),
             "hip" => std::env::var_os("FLIGHTDECK_HIP_LIBRARY")

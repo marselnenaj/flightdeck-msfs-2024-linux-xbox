@@ -7,7 +7,7 @@ use serde_json::json;
 fn fixture(language: Language) -> flightdeck_ui::App {
     let mut app = common::localized_fixture(language);
     app.page = Page::Mods;
-    app.snapshot.insert("ffbtools", json!({"state":"available","runtime_path":"/synthetic/msfs2024","profile_token":"selected-profile","installed":true,"startup":false,"idle":true,"can_change":true,"device_access":{"state":"ready","devices":[{"vendor":"0483","product":"572C","read_write":true}]},"winebus":{"state":"ready"}}));
+    app.snapshot.insert("ffbtools", json!({"state":"available","runtime_path":"/synthetic/msfs2024","profile_token":"selected-profile","installed":true,"hid_fix":"ready","payload_available":true,"startup":false,"idle":true,"can_change":true,"device_access":{"state":"ready","devices":[{"vendor":"0483","product":"572C","read_write":true}]},"winebus":{"state":"ready"}}));
     let _ = app.update(Message::Toggle(Disclosure::Ffbtools));
     app
 }
@@ -24,6 +24,17 @@ fn actions_bind_the_current_profile_and_require_idle() {
     for operation in ["open", "startup-enable", "startup-disable", "stop"] {
         assert!(app.request(&Action::Ffbtools(operation)).is_none());
     }
+}
+
+#[test]
+fn builds_without_the_hid_payload_cannot_install_or_repair() {
+    let mut app = fixture(Language::En);
+    let data = app.snapshot.get_mut("ffbtools").expect("fixture");
+    data["payload_available"] = json!(false);
+    data["hid_fix"] = json!("required");
+    assert!(app.request(&Action::Ffbtools("configure-hid")).is_none());
+    app.snapshot.get_mut("ffbtools").expect("fixture")["installed"] = json!(false);
+    assert!(app.request(&Action::Ffbtools("install")).is_none());
 }
 
 #[test]
@@ -44,14 +55,18 @@ fn card_offers_the_next_step_in_both_languages() -> Result<(), Box<dyn std::erro
             "Linux denies access to your FliteSim device. The guide below explains a targeted udev permission for your active session.",
         ),
     ] {
-        for (installed, winebus, label, operation) in [
-            (false, "required", install, "install"),
-            (true, "required", hid, "configure-hid"),
-            (true, "ready", open, "open"),
+        for (installed, fix, winebus, label, operation) in [
+            (false, "missing", "required", install, "install"),
+            (true, "ready", "required", hid, "configure-hid"),
+            (true, "required", "ready", hid, "configure-hid"),
+            (true, "ready", "ready", open, "open"),
+            // An unknown vendor DLL is never changed and must not block the app.
+            (true, "unsupported", "required", open, "open"),
         ] {
             let mut app = fixture(language);
             let data = app.snapshot.get_mut("ffbtools").expect("fixture");
             data["installed"] = json!(installed);
+            data["hid_fix"] = json!(fix);
             data["winebus"]["state"] = json!(winebus);
             data["device_access"]["state"] = json!("permission_required");
             let mut ui =

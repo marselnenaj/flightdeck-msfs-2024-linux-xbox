@@ -15,6 +15,7 @@ path = "native/lib.rs"
 [features]
 bundled-media = []
 bundled-mobiflight = []
+bundled-ffbtools = []
 
 [[bin]]
 name = "flightdeck-rust"

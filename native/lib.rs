@@ -26,6 +26,7 @@ pub mod diagnostics;
 pub mod dialog;
 pub mod display_preflight;
 pub mod display_refresh;
+pub mod dll_patch;
 pub mod error;
 pub mod fenix;
 pub mod fenix_autostart;
