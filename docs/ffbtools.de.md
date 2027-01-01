@@ -21,7 +21,11 @@ mitverwenden.
    [MSFS-Anleitung](https://help.flitesim.com/en/articles/9962919-how-to-setup-cls-60-120-in-microsoft-flight-simulator-2020-2024)
    zuweisen.
 
-**FFBTools mit MSFS starten** verwaltet nur den Starteintrag dieses Profils. Deine
+Mit **FFBTools mit MSFS starten** öffnet der Simulator FFBTools selbst; Flightdeck
+öffnet es nur, solange MSFS geschlossen ist. Verwaltet wird nur der Starteintrag
+dieses Profils. Bei der Xbox-Version startet Flightdeck dann zusätzlich ein kleines,
+untätiges Programm mit dem Namen des Simulators, weil FFBTools MSFS sonst als
+getrennt meldet ([Details auf Englisch](../compat/ffbtools/README.md#process-name)). Deine
 FFBTools-Profile liegen im Windows-Profil unter `AppData/Local/FliteSim/FFBTools`
 und werden von Flightdeck nie verändert.
 
@@ -31,22 +35,26 @@ getestet.
 
 ## Gerätezugriff unter Linux
 
-Meldet die Karte fehlende Rechte, lege mit einem Administrator-Editor
-`/etc/udev/rules.d/70-flightdeck-flitesim.rules` an:
+Meldet die Karte fehlende Rechte, dort **Befehl kopieren** wählen, den Befehl
+einmal in einem Terminal ausführen. Er fragt nach deinem Administratorpasswort, legt
+eine udev-Regel an und wendet sie auf den angeschlossenen Yoke an. Bleibt der Hinweis
+stehen, den Yoke neu verbinden:
 
-```udev
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="572c|573[2-9a-e]", TAG+="uaccess"
+```sh
+echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="572c|573[2-9a-e]", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-flightdeck-flitesim.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change
 ```
 
-Regeln mit `sudo udevadm control --reload-rules` neu laden, den Yoke neu verbinden
-und den Status aktualisieren. FliteSim verwendet die gemeinsame USB-Hersteller-ID
-von STMicroelectronics. Die Regel nennt deshalb die Produkt-IDs, statt jedes
-STM32-Gerät freizugeben.
+FliteSim verwendet die gemeinsame USB-Hersteller-ID von STMicroelectronics. Die
+Regel nennt deshalb die Produkt-IDs, statt jedes STM32-Gerät freizugeben. Flightdeck
+ändert Geräterechte nie selbst.
 
 ## Getesteter Umfang
 
 Mit einem echten CLS-60 (Firmware 3.2.0) im Wine 11 des Xodus-Runners erkennt
 FFBTools 3.4.7 den Yoke und folgt seinen Bewegungen mit rund 300 Positionsmeldungen
 pro Sekunde. Die HID-Liste wird nur beim genau geprüften `winebus.sys` geändert;
-andere Runner werden gemeldet und bleiben unverändert. Force Feedback im Simulator,
-die SimConnect-Verbindung und weitere FliteSim-Geräte müssen noch geprüft werden.
+andere Runner werden gemeldet und bleiben unverändert. In der Xbox-Version von
+MSFS 2024 verbindet sich FFBTools mit einer C172 mit dem Simulator; der Yoke bewegt
+die Steuerung im Cockpit, hält seine Trimmung und wird mit der Geschwindigkeit
+schwerer. Bei diesem Flug war FFBTools mit denselben Änderungen von Hand geöffnet;
+Autostart, MSFS 2020, Steam und weitere FliteSim-Geräte müssen noch geprüft werden.

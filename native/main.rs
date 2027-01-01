@@ -309,7 +309,7 @@ fn main() -> ExitCode {
             "media" => Ok(flightdeck::native_probe::media()),
             "media-bundle" => Ok(flightdeck::media_overlay::payload_status()),
             "mobiflight-bundle" => Ok(flightdeck::hidsharp_patch::payload_status()),
-            "ffbtools-bundle" => Ok(flightdeck::ffbtools::HIDAPI.payload_status()),
+            "ffbtools-bundle" => Ok(flightdeck::ffbtools::payload_status()),
             "graphics" => flightdeck::native_probe::graphics(),
             "vr" => Ok(flightdeck::native_probe::vr()),
             "hip" => std::env::var_os("FLIGHTDECK_HIP_LIBRARY")

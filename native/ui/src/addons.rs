@@ -851,8 +851,8 @@ impl App {
         let hid_required =
             hid_fix == "required" || (hid_fix == "ready" && data["winebus"]["state"] == "required");
         let mut content = column![self.paragraph(self.tr(
-            "FFBTools steuert FliteSim-Yokes mit Force Feedback wie den CLS-60. Flightdeck richtet die offizielle App und den HID-Zugriff im ausgewählten MSFS-Profil ein. Force Feedback im Simulator ist noch unbestätigt.",
-            "FFBTools drives FliteSim force-feedback yokes such as the CLS-60. Flightdeck prepares the official app and HID access in the selected MSFS profile. Force feedback in the simulator is still unconfirmed.",
+            "FFBTools steuert FliteSim-Yokes mit Force Feedback wie den CLS-60. Flightdeck richtet die offizielle App und den HID-Zugriff im ausgewählten MSFS-Profil ein. Im Simulator bisher nur mit dem CLS-60 in MSFS 2024 geprüft.",
+            "FFBTools drives FliteSim force-feedback yokes such as the CLS-60. Flightdeck prepares the official app and HID access in the selected MSFS profile. Simulator use has so far been checked only with the CLS-60 in MSFS 2024.",
         ))].spacing(14);
         let title = if !current {
             self.tr("Status wird geladen …", "Loading status …")
@@ -878,7 +878,9 @@ impl App {
                     (self.tr("App vorhanden", "App detected"), installed),
                     (
                         self.tr("HID-Zugriff", "HID access"),
-                        hid_fix == "ready" && data["winebus"]["state"] == "ready",
+                        hid_fix == "ready"
+                            && data["winebus"]["state"] == "ready"
+                            && access["state"] != "permission_required",
                     ),
                     (
                         self.tr("Gerät angeschlossen", "Device connected"),
@@ -917,9 +919,34 @@ impl App {
                 content = content.push(self.addon_action(label, Ffbtools(action)));
                 if access["state"] == "permission_required" {
                     content = content.push(self.paragraph(self.tr(
-                        "Linux verweigert den Zugriff auf dein FliteSim-Gerät. Die Anleitung unten beschreibt die gezielte udev-Freigabe für deine aktive Sitzung.",
-                        "Linux denies access to your FliteSim device. The guide below explains a targeted udev permission for your active session.",
+                        "Linux verweigert den Zugriff auf dein FliteSim-Gerät. Führe diesen Befehl einmal in einem Terminal aus. Er fragt nach deinem Administratorpasswort und gibt nur FliteSim-Geräte frei. Bleibt dieser Hinweis danach stehen, verbinde das Gerät neu.",
+                        "Linux denies access to your FliteSim device. Run this command once in a terminal. It asks for your administrator password and allows access to FliteSim devices only. If this message stays, reconnect the device.",
                     )));
+                    let command = s(access, "udev_command");
+                    if !command.is_empty() {
+                        // The interface font joins `--` into one dash.
+                        content = content.push(
+                            iced::widget::container(
+                                iced::widget::text(command.to_string())
+                                    .size(13)
+                                    .line_height(1.5)
+                                    .font(iced::Font::MONOSPACE)
+                                    .color(INK),
+                            )
+                            .padding([12, 14])
+                            .width(Length::Fill)
+                            .style(|_| {
+                                iced::widget::container::Style::default()
+                                    .background(BG)
+                                    .border(iced::border::rounded(8).width(1).color(LINE))
+                            }),
+                        );
+                        content = content.push(self.control(
+                            self.tr("Befehl kopieren", "Copy command"),
+                            Some(Message::CopyFfbtoolsAccess),
+                            false,
+                        ));
+                    }
                 }
                 let mut manage = column![self.paragraph(self.tr(
                     "MSFS und Begleitprogramme vor Änderungen schließen. Firmware nur unter Windows aktualisieren. Eigene FFBTools-Profile bleiben erhalten.",

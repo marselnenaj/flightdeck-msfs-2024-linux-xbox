@@ -271,6 +271,7 @@ pub enum Message {
     SaveReport,
     SaveDiagnostics,
     CopyDiagnostics,
+    CopyFfbtoolsAccess,
     Focus(bool),
     WindowFocus(bool),
     Exported(Result<Option<String>, String>),

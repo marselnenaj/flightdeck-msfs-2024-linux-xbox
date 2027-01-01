@@ -18,6 +18,16 @@ pub struct DllPatch {
     pub changed: &'static str,
 }
 
+/// An embedded payload the caller still has to verify against its pin.
+pub(crate) fn payload_bytes(asset: &str, missing: &'static str) -> Result<Vec<u8>> {
+    if let Some(bytes) = resources::asset(asset) {
+        return Ok(bytes.to_vec());
+    }
+    // Developer builds may use the maintainer's generated, equally pinned payload.
+    let root = resources::source_root().ok_or(Error::Invalid(missing))?;
+    files::read(&root.join("build").join(asset), 256 * 1024)
+}
+
 impl DllPatch {
     pub fn state(&self, path: &Path) -> &'static str {
         match tx::digest(path).as_deref() {
@@ -37,13 +47,7 @@ impl DllPatch {
         json!({"schema":1,"bundled":bytes.is_some_and(|b| self.verified_payload(b)),"sha256":bytes.map(files::sha256),"expected_sha256":self.patched})
     }
     pub fn payload(&self) -> Result<Vec<u8>> {
-        let bytes = if let Some(bytes) = resources::asset(self.asset) {
-            bytes.to_vec()
-        } else {
-            // Developer builds may use the maintainer's generated, equally pinned payload.
-            let root = resources::source_root().ok_or(Error::Invalid(self.missing_payload))?;
-            files::read(&root.join("build").join(self.asset), 256 * 1024)?
-        };
+        let bytes = payload_bytes(self.asset, self.missing_payload)?;
         require(self.verified_payload(&bytes), self.invalid_payload)?;
         Ok(bytes)
     }

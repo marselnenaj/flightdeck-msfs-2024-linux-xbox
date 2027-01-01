@@ -44,6 +44,38 @@ fn device_rule_is_limited_to_flitesim_products_and_the_local_session() {
     assert!(ffbtools::UDEV_RULE.contains("uaccess") && !ffbtools::UDEV_RULE.contains("MODE"));
 }
 #[test]
+fn the_offered_command_writes_exactly_the_documented_rule() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    // Stands in for sudo: records its arguments and input, and changes nothing.
+    let sudo = temp.path().join("sudo");
+    std::fs::write(
+        &sudo,
+        "#!/bin/sh\necho \"$*\" >> \"$LOG\"\n[ \"$1\" = tee ] && cat > \"$LOG.rule\"\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = temp.path().join("log");
+    let path = format!("{}:/usr/bin:/bin", temp.path().display());
+    let status = std::process::Command::new("sh")
+        .args(["-c", ffbtools::UDEV_COMMAND])
+        .env("PATH", path)
+        .env("LOG", &log)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "tee /etc/udev/rules.d/70-flightdeck-flitesim.rules\nudevadm control --reload-rules\nudevadm trigger --subsystem-match=hidraw --action=change\n"
+    );
+    let rule = std::fs::read_to_string(temp.path().join("log.rule")).unwrap();
+    assert!(ffbtools::UDEV_RULE.ends_with(&rule));
+    for guide in ["docs/ffbtools.md", "docs/ffbtools.de.md"] {
+        let text = std::fs::read_to_string(guide).unwrap();
+        assert!(text.contains(ffbtools::UDEV_COMMAND), "{guide}");
+    }
+}
+#[test]
 fn an_unknown_hidapi_is_never_replaced() {
     let temp = tempfile::tempdir().unwrap();
     let program = temp.path().join("app");

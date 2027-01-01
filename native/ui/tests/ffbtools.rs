@@ -4,6 +4,9 @@ use flightdeck_ui::{Action, Disclosure, Language, Message, Page, settings};
 use iced::Size;
 use serde_json::json;
 
+/// As long as the real one, for the screenshots.
+const ACCESS_COMMAND: &str = r#"echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="572c|573[2-9a-e]", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-flightdeck-flitesim.rules >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change"#;
+
 fn fixture(language: Language) -> flightdeck_ui::App {
     let mut app = common::localized_fixture(language);
     app.page = Page::Mods;
@@ -45,14 +48,14 @@ fn card_offers_the_next_step_in_both_languages() -> Result<(), Box<dyn std::erro
             "FFBTools installieren",
             "HID-Zugriff einrichten",
             "FFBTools öffnen",
-            "Linux verweigert den Zugriff auf dein FliteSim-Gerät. Die Anleitung unten beschreibt die gezielte udev-Freigabe für deine aktive Sitzung.",
+            "Linux verweigert den Zugriff auf dein FliteSim-Gerät. Führe diesen Befehl einmal in einem Terminal aus. Er fragt nach deinem Administratorpasswort und gibt nur FliteSim-Geräte frei. Bleibt dieser Hinweis danach stehen, verbinde das Gerät neu.",
         ),
         (
             Language::En,
             "Install FFBTools",
             "Configure HID access",
             "Open FFBTools",
-            "Linux denies access to your FliteSim device. The guide below explains a targeted udev permission for your active session.",
+            "Linux denies access to your FliteSim device. Run this command once in a terminal. It asks for your administrator password and allows access to FliteSim devices only. If this message stays, reconnect the device.",
         ),
     ] {
         for (installed, fix, winebus, label, operation) in [
@@ -83,14 +86,68 @@ fn card_offers_the_next_step_in_both_languages() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn the_access_command_can_be_copied_only_while_linux_denies_access()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (language, copy, copied, hid) in [
+        (
+            Language::De,
+            "Befehl kopieren",
+            "In die Zwischenablage kopiert.",
+            "HID-Zugriff",
+        ),
+        (
+            Language::En,
+            "Copy command",
+            "Copied to clipboard.",
+            "HID access",
+        ),
+    ] {
+        let mut app = fixture(language);
+        let view = Size::new(1280.0, 2400.0);
+        assert!(
+            iced_test::Simulator::with_size(settings(), view, app.view())
+                .find(copy)
+                .is_err()
+        );
+        iced_test::Simulator::with_size(settings(), view, app.view())
+            .find(format!("✓ {hid}").as_str())?;
+        let access = &mut app.snapshot.get_mut("ffbtools").expect("fixture")["device_access"];
+        access["state"] = json!("permission_required");
+        access["udev_command"] = json!("synthetic command");
+        let mut ui = iced_test::Simulator::with_size(settings(), view, app.view());
+        ui.find("synthetic command")?;
+        ui.find(format!("– {hid}").as_str())?;
+        ui.click(copy)?;
+        let message = ui.into_messages().next().expect("message");
+        assert!(matches!(message, Message::CopyFfbtoolsAccess));
+        let _ = app.update(message);
+        assert_eq!(app.notice.as_deref(), Some(copied));
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "writes FFBTools screenshots with the production software renderer"]
 fn capture_ffbtools() -> Result<(), Box<dyn std::error::Error>> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/native-ui");
     std::fs::create_dir_all(&directory)?;
     for (language, code) in [(Language::De, "de"), (Language::En, "en")] {
-        for width in [750, 1280] {
+        for (width, state) in [
+            (750, "ready"),
+            (1280, "ready"),
+            (750, "denied"),
+            (1280, "denied"),
+        ] {
             let app = iced::application(
-                move || fixture(language),
+                move || {
+                    let mut app = fixture(language);
+                    if state == "denied" {
+                        let data = app.snapshot.get_mut("ffbtools").expect("fixture");
+                        data["device_access"]["state"] = json!("permission_required");
+                        data["device_access"]["udev_command"] = json!(ACCESS_COMMAND);
+                    }
+                    app
+                },
                 |_: &mut flightdeck_ui::App, _: Message| iced::Task::none(),
                 flightdeck_ui::App::view,
             )
@@ -104,7 +161,7 @@ fn capture_ffbtools() -> Result<(), Box<dyn std::error::Error>> {
                 std::time::Duration::from_millis(80),
             );
             image::save_buffer(
-                directory.join(format!("ffbtools-{code}-{width}.png")),
+                directory.join(format!("ffbtools-{state}-{code}-{width}.png")),
                 &shot.rgba,
                 width,
                 1400,
