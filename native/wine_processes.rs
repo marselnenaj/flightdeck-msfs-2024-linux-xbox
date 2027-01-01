@@ -45,6 +45,7 @@ pub fn session_process(name: &str) -> bool {
         || crate::gsx::COMPANIONS.contains(&name)
         || crate::navigraph::SIMLINK.contains(&name)
         || crate::mobiflight::PROCESSES.contains(&name)
+        || crate::ffbtools::PROCESSES.contains(&name)
         || crate::sayintentions::PROCESSES.contains(&name)
         || INFRASTRUCTURE.contains(&name)
 }

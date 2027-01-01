@@ -63,6 +63,7 @@ pub fn get(app: &Arc<Launcher>, path: &str) -> Option<Result<Value>> {
         "/api/navigraph" => crate::navigraph::snapshot(app),
         "/api/orbx" => crate::orbx::snapshot(app),
         "/api/mobiflight" => crate::mobiflight::snapshot(app),
+        "/api/ffbtools" => crate::ffbtools::snapshot(app),
         "/api/sayintentions" => crate::sayintentions::snapshot(app),
         "/api/setup" => json!({"job":null,"managed_by":"steam"}),
         "/api/game-update" => json!({"runtime_path":context,"managed_by":"steam","job":null}),
@@ -106,6 +107,9 @@ pub fn post(app: &Arc<Launcher>, path: &str, data: &Value) -> Option<Result<Valu
         }
         p if p.starts_with("/api/mobiflight/") => {
             crate::mobiflight::start(app, p.rsplit('/').next().unwrap_or(""), data)
+        }
+        p if p.starts_with("/api/ffbtools/") => {
+            crate::ffbtools::start(app, p.rsplit('/').next().unwrap_or(""), data)
         }
         "/api/sayintentions/pick" => crate::sayintentions::pick(app),
         p if p.starts_with("/api/sayintentions/") => {

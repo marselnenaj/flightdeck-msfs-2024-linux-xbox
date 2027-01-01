@@ -30,6 +30,8 @@ English, including the compact icon navigation and without a configured game.
   The community add-on patch supplied the starting ideas for the reviewed HID work.
 - **James F. Bellinger / HidSharp**, Apache-2.0 HID library; Flightdeck's separately
   built compatibility change retains the original copyright and full license.
+- **Alan Ott / libusb hidapi**, HID library used by FFBTools; Flightdeck's separately
+  built compatibility change retains the original copyright and BSD-style license.
 - **Mono.Cecil**, MIT-licensed maintainer-only assembly tooling.
 
 Project and contributor credits acknowledge their work; they do not imply

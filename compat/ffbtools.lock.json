@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "version": "3.4.7",
+  "archive_url": "https://flitesim.s3.ap-southeast-2.amazonaws.com/FFBTools_V3.4.7.zip",
+  "archive_sha256": "204c5035b84ea7ca0a7a2d9f5a2b499f05107f7ec8a0ed037b014a5acfcf81dc",
+  "archive_bytes": 59911169,
+  "folder": "FFBTools_V3.4.7",
+  "executable": "FFBTools.exe",
+  "executable_sha256": "87962877960b37ff84cae6a181c16c75203b6759ead880efab77b109b50b26f7",
+  "instructions_url": "https://help.flitesim.com/en/articles/10334000-ffb-tools-v3-setup-update-instructions",
+  "hidapi": {
+    "version": "0.14.0",
+    "revision": "d3013f0af3f4029d82872c1a9487ea461a56dee4",
+    "license": "BSD-3-Clause",
+    "archive_url": "https://codeload.github.com/libusb/hidapi/tar.gz/d3013f0af3f4029d82872c1a9487ea461a56dee4",
+    "archive_sha256": "4d4bfe5944a72be377adafd2997e2a39a95d5a79482d742d83117c91128b8b40",
+    "archive_bytes": 348550,
+    "patch": "compat/ffbtools/hidapi-wine.patch",
+    "patch_sha256": "7f331378c12297a4cbac4ee1638a59e1891f6c835e9020195d431229a22e88e4",
+    "source_after_sha256": "324adefd880153491a1b2e97b24581758c8d9a28e1abaf58d653cc2ee610a642",
+    "original_sha256": "ebeb835e2b4530ed68843f19d6a2604c51772e3c26e7f542fde194075f82d9b4",
+    "patched_sha256": "94cdebf821bf4ae31eac91f8bb5e41a44f9ebab399579e7d645c62a71b01de2d",
+    "patched_bytes": 59904
+  }
+}

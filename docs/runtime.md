@@ -122,10 +122,11 @@ starts the chosen Wine directly; Steam's Proton launcher and its game-specific
 launch options are not invoked. Unsupported host dependencies fail preparation.
 
 The 0.2.1 default loader also exposes mapped DLLs through this view and
-uses it as the working directory. Its executable still uses the native Wine
-mapping and a header-only stub. The pinned native mapping handles the main
-image, so ordinary delayed DLL loads cannot rely on map aliases alone.
-Maintainers can exercise that exact path with `cargo run --locked -p
+uses it as the working directory. Later versions open the executable through it
+as well. With `FLIGHTDECK_NAMED_IMAGE=0` the executable uses the native Wine
+mapping and a header-only stub. That mapping handles only the main image, so
+ordinary delayed DLL loads cannot rely on map aliases alone.
+Maintainers can exercise the default path with `cargo run --locked -p
 flightdeck-tools -- probe proton --runtime /path/to/runtime --default-runner
 --native-launcher target/debug/flightdeck-rust --output /path/to/new-results`;
 use `--runner /path/to/proton` instead for selection and return tests. Both use
@@ -262,6 +263,11 @@ An explicitly supplied spelling is retained once; other arguments are preserved.
 for troubleshooting. With the desktop launcher this variable must be set in the
 service's environment; unrelated terminal/Steam launch options do not change a
 running service. Normal users receive the default automatically after updating.
+
+The simulator's executable is opened through the same descriptor-backed view as
+with portable runners, so its Windows process keeps the name `FlightSimulator2024.exe`
+or `FlightSimulator.exe`. Set `FLIGHTDECK_NAMED_IMAGE=0` to open it through
+`WINE_DLL_FILE_MAP` instead; the process then has an empty name.
 
 Flightdeck starts Wine directly, so the launcher prepares the NVIDIA pieces
 normally installed by [the pinned Proton launcher](https://github.com/xodus-gaming/Proton/blob/7c0b435495814349735c913fde78da906aecea52/proton)

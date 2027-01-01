@@ -138,6 +138,7 @@ impl App {
                         "navigraph",
                         "orbx",
                         "mobiflight",
+                        "ffbtools",
                         "sayintentions",
                     ]);
                     if heavy
@@ -717,6 +718,17 @@ impl App {
                             .into(),
                     );
                     return iced::clipboard::write(report);
+                }
+            }
+            Message::CopyFfbtoolsAccess => {
+                let command =
+                    s(&self.data("ffbtools")["device_access"], "udev_command").to_string();
+                if !command.is_empty() {
+                    self.notice = Some(
+                        self.tr("In die Zwischenablage kopiert.", "Copied to clipboard.")
+                            .into(),
+                    );
+                    return iced::clipboard::write(command);
                 }
             }
             Message::CopyDiagnostics => {

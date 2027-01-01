@@ -235,6 +235,7 @@ impl App {
                     .push(self.navigraph_card())
                     .push(self.orbx_card())
                     .push(self.mobiflight_card())
+                    .push(self.ffbtools_card())
                     .push(self.sayintentions_card())
                     .push(self.community_card());
             }

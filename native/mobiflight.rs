@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Official portable MobiFlight in the selected simulator's existing profile.
 //! HID support is narrowly pinned; device permissions are diagnosed, never changed here.
-mod winebus;
 use crate::{
     Error, Result,
     addon_apps::{self, Profile},
@@ -9,7 +8,7 @@ use crate::{
     bootstrap,
     error::require,
     fenix, fenix_setup, files, hidsharp_patch, navigraph, owned_tree, runtime, transaction as tx,
-    wine_processes,
+    wine_processes, winebus,
     xml::{self, Element, Item},
 };
 use serde_json::{Value, json};
@@ -28,7 +27,7 @@ use std::{
 
 type DigestStamp = (u64, u64, u64, i64, i64, i64, i64);
 
-fn cached_digest(path: &Path) -> Result<String> {
+pub(crate) fn cached_digest(path: &Path) -> Result<String> {
     static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, (DigestStamp, String)>>> = OnceLock::new();
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() {
@@ -257,7 +256,19 @@ fn new_stage(profile: &Profile, parent: &Path, kind: &str) -> Result<PathBuf> {
 }
 /// Strict ZIP extractor used only after the official archive's hash and length match.
 fn extract_zip<R: Read + Seek>(source: R, target: &Path, cancel: &AtomicBool) -> Result<()> {
-    let invalid = "Ungültiges oder unerwartetes MobiFlight-Programmpaket.";
+    extract_package(
+        source,
+        target,
+        "Ungültiges oder unerwartetes MobiFlight-Programmpaket.",
+        cancel,
+    )
+}
+pub(crate) fn extract_package<R: Read + Seek>(
+    source: R,
+    target: &Path,
+    invalid: &'static str,
+    cancel: &AtomicBool,
+) -> Result<()> {
     let mut archive = zip::ZipArchive::new(source).map_err(|_| Error::Invalid(invalid))?;
     require(archive.len() <= 2000, invalid)?;
     archive
@@ -473,9 +484,9 @@ fn prepare(profile: &Profile, ctx: &Context) -> Result<()> {
 fn finish_preparation(profile: &Profile, program: &Path, ctx: &Context) -> Result<()> {
     ctx.update(json!({"phase":"wasm","message":"Die MobiFlight-App ist vorhanden. WASM-Modul und fehlende HubHop-Ereignisse werden vorbereitet …"}));
     prepare_wasm(profile, program, &ctx.cancel)?;
-    if winebus::snapshot(profile)["state"] == "required" {
+    if winebus::snapshot(profile, &winebus::WINWING)["state"] == "required" {
         ctx.update(json!({"phase":"hid"}));
-        winebus::configure(ctx, profile)?;
+        winebus::configure(ctx, profile, &winebus::WINWING)?;
     }
     Ok(())
 }
@@ -551,7 +562,7 @@ fn install(ctx: &Context, profile: &Profile) -> Result<()> {
     fs::remove_file(profile.root.join(JOURNAL))?;
     finish_preparation(profile, &target, ctx)
 }
-fn is_entry(element: &Element) -> bool {
+fn is_entry(element: &Element, exe: &str) -> bool {
     element.named("Launch.Addon")
         && element.child("Path").is_some_and(|p| {
             p.text()
@@ -560,7 +571,7 @@ fn is_entry(element: &Element) -> bool {
                 .replace('\\', "/")
                 .rsplit('/')
                 .next()
-                .is_some_and(|p| p.eq_ignore_ascii_case(EXE))
+                .is_some_and(|p| p.eq_ignore_ascii_case(exe))
         })
 }
 fn enabled(element: &Element) -> bool {
@@ -569,14 +580,28 @@ fn enabled(element: &Element) -> bool {
         .is_none_or(|v| !v.text().trim().eq_ignore_ascii_case("true"))
 }
 pub fn startup_document(raw: Option<&[u8]>, executable: &str, enable: bool) -> Result<Vec<u8>> {
+    companion_startup(
+        raw,
+        executable,
+        enable,
+        ("MobiFlight", EXE, "Ungültiger MobiFlight-Startpfad."),
+    )
+}
+/// Edit only the named companion's `exe.xml` entry: (display name, executable, path error).
+pub(crate) fn companion_startup(
+    raw: Option<&[u8]>,
+    executable: &str,
+    enable: bool,
+    (title, exe, invalid): (&str, &str, &'static str),
+) -> Result<Vec<u8>> {
     require(
         executable.starts_with("C:\\")
             && executable
                 .rsplit('\\')
                 .next()
-                .is_some_and(|v| v.eq_ignore_ascii_case(EXE))
+                .is_some_and(|v| v.eq_ignore_ascii_case(exe))
             && !executable.contains(['\0', '\r', '\n']),
-        "Ungültiger MobiFlight-Startpfad.",
+        invalid,
     )?;
     let mut tree = if let Some(raw) = raw {
         xml::parse(raw)?
@@ -600,7 +625,7 @@ pub fn startup_document(raw: Option<&[u8]>, executable: &str, enable: bool) -> R
     let mut found = false;
     tree.items.retain(|item| {
         if let Item::Element(node) = item
-            && is_entry(node)
+            && is_entry(node, exe)
         {
             if found {
                 return false;
@@ -615,12 +640,12 @@ pub fn startup_document(raw: Option<&[u8]>, executable: &str, enable: bool) -> R
         tree.items.push(Item::Element(node));
     }
     if let Some(node) = tree.items.iter_mut().find_map(|i| match i {
-        Item::Element(n) if is_entry(n) => Some(n),
+        Item::Element(n) if is_entry(n, exe) => Some(n),
         _ => None,
     }) {
         if enable {
             for (key, value) in [
-                ("Name", "MobiFlight"),
+                ("Name", title),
                 ("Disabled", "False"),
                 ("ManualLoad", "False"),
                 ("Path", executable),
@@ -670,7 +695,7 @@ pub(crate) fn configure_for(profile: &Profile, enable: bool) -> Result<()> {
 pub fn startup_enabled(root: &Path) -> bool {
     runtime::value(&root.join(STARTUP)).is_ok_and(|v| v["format"] == 1 && v["enabled"] == true)
 }
-fn actual_startup(profile: &Profile) -> bool {
+pub(crate) fn actual_startup(profile: &Profile, exe: &str) -> bool {
     (|| -> Result<bool> {
         let path = navigraph::settings_folder_for(profile)?.join("exe.xml");
         let tree = xml::parse(&files::read(&path, 2 * 1024 * 1024)?)?;
@@ -678,12 +703,12 @@ fn actual_startup(profile: &Profile) -> bool {
             && tree
                 .items
                 .iter()
-                .any(|i| matches!(i, Item::Element(n) if is_entry(n) && enabled(n))))
+                .any(|i| matches!(i, Item::Element(n) if is_entry(n, exe) && enabled(n))))
     })()
     .unwrap_or(false)
 }
 /// Inspect permissions and configuration only; never opens a HID node or autoloads a remapper.
-pub fn device_access() -> Value {
+pub(crate) fn hid_devices(wanted: impl Fn(&str, &str) -> bool) -> (Vec<Value>, bool) {
     let mut devices = Vec::new();
     let mut limited = false;
     if let Ok(entries) = fs::read_dir("/sys/class/hidraw") {
@@ -714,7 +739,11 @@ pub fn device_access() -> Value {
                 continue;
             };
             let parts: Vec<_> = id.split(':').collect();
-            if parts.len() != 3 || parts[1] != "00004098" {
+            if parts.len() != 3 || parts[1].len() != 8 || parts[2].len() != 8 {
+                continue;
+            }
+            let (vendor, product) = (&parts[1][4..], &parts[2][4..]);
+            if !wanted(vendor, product) {
                 continue;
             }
             let node = Path::new("/dev").join(&name);
@@ -726,9 +755,14 @@ pub fn device_access() -> Value {
                     rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK,
                 )
                 .is_ok();
-            devices.push(json!({"node":node,"vendor":"4098","product":parts[2].trim_start_matches('0'),"read_write":access}));
+            devices
+                .push(json!({"node":node,"vendor":vendor,"product":product,"read_write":access}));
         }
     }
+    (devices, limited)
+}
+pub fn device_access() -> Value {
+    let (devices, limited) = hid_devices(|vendor, _| vendor == "4098");
     let remapper = files::xdg("XDG_CONFIG_HOME", ".config").join("input-remapper-2/config.json");
     let possible_grab = files::json::<Value>(&remapper, 2 * 1024 * 1024)
         .is_ok_and(|v| v["autoload"].as_object().is_some_and(|m| !m.is_empty()));
@@ -784,8 +818,8 @@ pub fn snapshot(app: &Launcher) -> Value {
         value["wasm_installed"] = json!(wasm);
         value["wasm_events_ready"] = json!(events);
         value["settings_found"] = json!(navigraph::settings_folder_for(&profile).is_ok());
-        value["startup"] = json!(profile.enabled(STARTUP) && actual_startup(&profile));
-        value["winebus"] = winebus::snapshot(&profile);
+        value["startup"] = json!(profile.enabled(STARTUP) && actual_startup(&profile, EXE));
+        value["winebus"] = winebus::snapshot(&profile, &winebus::WINWING);
         value["running"] = json!(running);
         value["idle"] = json!(idle);
         value["can_change"] = json!(idle && !busy && !playing && !closing);
@@ -874,7 +908,7 @@ pub fn start(app: &Arc<Launcher>, operation: &str, data: &Value) -> Result<Value
         match operation.as_str() {
             "install" => install(ctx, &profile)?,
             "prepare" => prepare(&profile, ctx)?,
-            "configure-hid" => winebus::configure(ctx, &profile)?,
+            "configure-hid" => winebus::configure(ctx, &profile, &winebus::WINWING)?,
             "startup-enable" => { recover(&profile)?; configure_for(&profile, true)?; },
             "startup-disable" => { recover(&profile)?; configure_for(&profile, false)?; },
             "stop" => profile.stop(PROCESSES)?,

@@ -255,7 +255,12 @@ pub fn run(root: &Path, arguments: &[OsString]) -> Result<u8> {
     // The pinned Xodus Wine redirects only the main image through its fd map.
     // Delayed DLL loads need the same memory-backed view as portable runners.
     image_tree(parent, &content, &mapped)?;
-    if !portable {
+    // An image opened through the fd map has no name, so Windows programs that
+    // look for the simulator's executable cannot find it. Opening it through
+    // the view keeps the name. FLIGHTDECK_NAMED_IMAGE=0 restores the fd map.
+    let named_image = portable
+        || std::env::var_os("FLIGHTDECK_NAMED_IMAGE").as_deref() != Some(std::ffi::OsStr::new("0"));
+    if !named_image {
         fs::remove_file(&stub)?;
         let mut file = File::create(&stub)?;
         file.write_all(&headers)?;
@@ -282,7 +287,7 @@ pub fn run(root: &Path, arguments: &[OsString]) -> Result<u8> {
         "XODUS_STORE_PACKAGE_SCOPE".into(),
         "FlightdeckBaseGameOnlyV1".into(),
     );
-    if portable {
+    if named_image {
         env.remove(std::ffi::OsStr::new("WINE_DLL_FILE_MAP"));
     } else {
         let parent_nt = format!("{}\\", nt(parent)?);

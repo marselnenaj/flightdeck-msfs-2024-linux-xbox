@@ -75,14 +75,23 @@ Full releases also embed the verified HidSharp compatibility DLL. A maintainer
 ```sh
 target/debug/flightdeck-tools mobiflight-build --download \
   --sources build/mobiflight-inputs --work build/mobiflight-work --output build/mobiflight
-target/debug/flightdeck-tools build-native --toolchain 1.98.0 --bundled-media --bundled-mobiflight
+target/debug/flightdeck-tools build-native --toolchain 1.98.0 --bundled-media --bundled-mobiflight --bundled-ffbtools
 ```
 
 The builder requires two identical outputs matching the lock. See
 [MobiFlight provenance](compat/mobiflight/README.md). Include both
 `--media-sources build/media-inputs` and `--mobiflight-sources build/mobiflight-inputs`
 when creating a full `source-release`. Full package assembly rejects a binary
-without either verified payload and includes the corresponding license notices.
+without every verified payload and includes the corresponding license notices.
+
+`--bundled-ffbtools` embeds hidapi rebuilt with two Wine fixes for FFBTools. Build
+it first, with Ubuntu 24.04's `gcc-mingw-w64-x86-64` and `patch`; other compiler
+versions do not match the pin. See [FFBTools provenance](compat/ffbtools/README.md):
+
+```sh
+target/debug/flightdeck-tools ffbtools-build --download \
+  --sources build/ffbtools-inputs --work build/ffbtools-work --output build/ffbtools
+```
 
 
 Before changing a Wine runner's media setup, test the actual video through the

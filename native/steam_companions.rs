@@ -49,6 +49,9 @@ impl Session {
         if addon.enabled(crate::mobiflight::STARTUP) {
             names.extend_from_slice(crate::mobiflight::PROCESSES);
         }
+        if addon.enabled(crate::ffbtools::STARTUP) {
+            names.extend_from_slice(crate::ffbtools::PROCESSES);
+        }
         if crate::sayintentions::manager(&addon.prefix)
             .ok()
             .flatten()

@@ -1,5 +1,21 @@
 # Changes and release status
 
+## Unreleased
+
+- Add experimental **FliteSim FFBTools** setup under **Mods** for Xbox and Steam:
+  verified download, HID access for FliteSim devices such as the CLS-60, optional
+  auto-start and Linux permission diagnosis. A rebuilt `hidapi.dll` lets FFBTools
+  find the yoke and read its position under Wine. Flightdeck also supplies the
+  graphics libraries missing from Xbox profiles. [Guide](ffbtools.md)
+- Translate the general start, cancel and failure messages of background tasks,
+  which appeared in German in the English interface.
+- Fix reading Winebus device lists that Wine saved with more than one entry. The
+  MobiFlight / WinWing HID status could become unavailable after setup.
+- Start the Xbox edition under its own process name. Windows programs that look for
+  `FlightSimulator2024.exe` or `FlightSimulator.exe`, such as FFBTools and GlassOut,
+  could not find the running simulator with the Flightdeck runner. Set
+  `FLIGHTDECK_NAMED_IMAGE=0` in the launch environment to compare the earlier start.
+
 ## 0.3.25 — 26 December 2026
 
 - Fix remaining in-flight FPS / stutter sources across Xbox and Steam

@@ -245,6 +245,7 @@ impl Profile {
             crate::navigraph::STARTUP,
             crate::gsx::STARTUP,
             crate::mobiflight::STARTUP,
+            crate::ffbtools::STARTUP,
             crate::sayintentions::STARTUP,
         ] {
             let path = self.root.join(marker);

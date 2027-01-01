@@ -357,6 +357,9 @@ impl Drop for Session<'_> {
             if crate::mobiflight::startup_enabled(self.root) {
                 companions.extend(crate::mobiflight::PROCESSES);
             }
+            if crate::ffbtools::startup_enabled(self.root) {
+                companions.extend(crate::ffbtools::PROCESSES);
+            }
             companions.extend(crate::sayintentions::PROCESSES);
             if let Err(error) = wine_processes::stop(self.root, &companions) {
                 eprintln!("Windows process cleanup did not finish: {error}");
