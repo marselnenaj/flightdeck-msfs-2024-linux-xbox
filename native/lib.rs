@@ -38,6 +38,7 @@ pub mod fenix_legacy;
 pub mod fenix_logs;
 pub mod fenix_setup;
 pub mod fenix_update;
+pub mod ffbtools;
 pub mod files;
 pub mod framework;
 pub mod framework_maintenance;
@@ -106,6 +107,7 @@ pub mod transaction;
 pub mod vr;
 pub mod wine;
 pub mod wine_processes;
+mod winebus;
 pub mod xml;
 
 pub use error::{Error, Result};

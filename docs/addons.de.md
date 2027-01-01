@@ -2,7 +2,8 @@
 
 [English instructions](addons.md)
 
-Entwicklungsstände bieten außerdem [MobiFlight / WinWing](mobiflight.de.md) und
+Entwicklungsstände bieten außerdem [MobiFlight / WinWing](mobiflight.de.md),
+[FliteSim FFBTools](ffbtools.de.md) und
 **GSX → Verwalten & reparieren → GSX-Engine reparieren**. Dabei werden fest
 geprüfte offizielle FSDT-Archive mit echter Wiederherstellung vorbereitet. Die
 Engine wird unabhängig vom vollständigen GSX-Produkt geprüft; eine Lizenz und

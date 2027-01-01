@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "version": "3.4.7",
+  "archive_url": "https://flitesim.s3.ap-southeast-2.amazonaws.com/FFBTools_V3.4.7.zip",
+  "archive_sha256": "204c5035b84ea7ca0a7a2d9f5a2b499f05107f7ec8a0ed037b014a5acfcf81dc",
+  "archive_bytes": 59911169,
+  "folder": "FFBTools_V3.4.7",
+  "executable": "FFBTools.exe",
+  "executable_sha256": "87962877960b37ff84cae6a181c16c75203b6759ead880efab77b109b50b26f7",
+  "instructions_url": "https://help.flitesim.com/en/articles/10334000-ffb-tools-v3-setup-update-instructions"
+}

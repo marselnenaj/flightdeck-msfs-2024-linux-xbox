@@ -840,6 +840,125 @@ impl App {
         )
     }
 
+    pub(crate) fn ffbtools_card(&self) -> Element<'_, Message> {
+        let raw = self.data("ffbtools");
+        let current = self.fresh("ffbtools") && s(raw, "runtime_path") == self.runtime();
+        let data = if current { raw } else { &Value::Null };
+        let installed = yes(data, "installed");
+        let access = &data["device_access"];
+        let connected = access["devices"].as_array().is_some_and(|d| !d.is_empty());
+        let hid_required = data["winebus"]["state"] == "required";
+        let mut content = column![self.paragraph(self.tr(
+            "FFBTools steuert FliteSim-Yokes mit Force Feedback wie den CLS-60. Flightdeck richtet die offizielle App und den HID-Zugriff im ausgewählten MSFS-Profil ein. Force Feedback im Simulator ist noch unbestätigt.",
+            "FFBTools drives FliteSim force-feedback yokes such as the CLS-60. Flightdeck prepares the official app and HID access in the selected MSFS profile. Force feedback in the simulator is still unconfirmed.",
+        ))].spacing(14);
+        let title = if !current {
+            self.tr("Status wird geladen …", "Loading status …")
+        } else if yes(data, "running") {
+            self.tr("FFBTools läuft", "FFBTools is running")
+        } else if !installed {
+            self.tr("FFBTools einrichten", "Set up FFBTools")
+        } else if connected {
+            self.tr(
+                "App vorhanden · Gerät angeschlossen",
+                "App detected · device connected",
+            )
+        } else {
+            self.tr(
+                "App vorhanden · kein Gerät angeschlossen",
+                "App detected · no device connected",
+            )
+        };
+        if current {
+            content = content.push(self.addon_feedback(data));
+            if data["state"] == "available" {
+                content = content.push(self.addon_facts(&[
+                    (self.tr("App vorhanden", "App detected"), installed),
+                    (
+                        self.tr("HID-Zugriff", "HID access"),
+                        data["winebus"]["state"] == "ready",
+                    ),
+                    (
+                        self.tr("Gerät angeschlossen", "Device connected"),
+                        connected,
+                    ),
+                    (self.tr("Autostart", "Auto-start"), yes(data, "startup")),
+                ]));
+                if !yes(data, "can_change") && !yes(data, "running") && !model::active(&data["job"])
+                {
+                    content = content.push(self.paragraph(self.tr(
+                        "Beende MSFS und andere laufende Aufgaben, bevor du FFBTools änderst oder öffnest.",
+                        "Close MSFS and other running tasks before modifying or opening FFBTools.",
+                    )));
+                }
+                let (label, action) = if yes(data, "can_stop") {
+                    (self.tr("FFBTools schließen", "Close FFBTools"), "stop")
+                } else if !installed {
+                    (
+                        self.tr("FFBTools installieren", "Install FFBTools"),
+                        "install",
+                    )
+                } else if hid_required {
+                    (
+                        self.tr("HID-Zugriff einrichten", "Configure HID access"),
+                        "configure-hid",
+                    )
+                } else {
+                    (self.tr("FFBTools öffnen", "Open FFBTools"), "open")
+                };
+                content = content.push(self.addon_action(label, Ffbtools(action)));
+                if access["state"] == "permission_required" {
+                    content = content.push(self.paragraph(self.tr(
+                        "Linux verweigert den Zugriff auf dein FliteSim-Gerät. Die Anleitung unten beschreibt die gezielte udev-Freigabe für deine aktive Sitzung.",
+                        "Linux denies access to your FliteSim device. The guide below explains a targeted udev permission for your active session.",
+                    )));
+                }
+                let mut manage = column![self.paragraph(self.tr(
+                    "MSFS und Begleitprogramme vor Änderungen schließen. Firmware nur unter Windows aktualisieren. Eigene FFBTools-Profile bleiben erhalten.",
+                    "Close MSFS and companion apps before making changes. Update firmware on Windows only. Your FFBTools profiles are retained.",
+                ))].spacing(14);
+                if installed {
+                    let (label, action) = if yes(data, "startup") {
+                        (
+                            self.tr(
+                                "FFBTools-Autostart ausschalten",
+                                "Disable FFBTools auto-start",
+                            ),
+                            Ffbtools("startup-disable"),
+                        )
+                    } else {
+                        (
+                            self.tr("FFBTools mit MSFS starten", "Start FFBTools with MSFS"),
+                            Ffbtools("startup-enable"),
+                        )
+                    };
+                    manage = manage.push(self.control(
+                        label,
+                        self.request(&action).map(|_| Message::Action(action)),
+                        false,
+                    ));
+                }
+                manage = manage.push(self.job("ffbtools")).push(self.help_link(
+                    self.tr("FFBTools- & Geräteanleitung", "FFBTools & device guide"),
+                    HelpLink::Ffbtools,
+                ));
+                content = content.push(self.disclosure(
+                    Disclosure::FfbtoolsManage,
+                    self.tr("Verwalten & reparieren", "Manage & repair"),
+                    "",
+                    manage,
+                ));
+            }
+        } else {
+            content = content.push(self.paragraph(self.tr(
+                "Lade den Status dieser Installation erneut, bevor du fortsetzt.",
+                "Refresh this installation's status before continuing.",
+            )));
+        }
+        content = content.push(self.refresh_button());
+        self.disclosure(Disclosure::Ffbtools, "FliteSim FFBTools", title, content)
+    }
+
     fn navigraph_installer(&self, app: &'static str, rerun: bool) -> Element<'_, Message> {
         let (download, title, field, placeholder, operation, button) = if app == "hub" {
             (
@@ -1378,6 +1497,7 @@ impl App {
             .push(self.navigraph_card())
             .push(self.orbx_card())
             .push(self.mobiflight_card())
+            .push(self.ffbtools_card())
             .push(self.sayintentions_card())
             .push(self.community_card())
             .push(self.paragraph(self.tr(

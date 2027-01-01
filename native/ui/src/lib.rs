@@ -136,6 +136,8 @@ pub enum Disclosure {
     OrbxManage,
     Mobiflight,
     MobiflightManage,
+    Ffbtools,
+    FfbtoolsManage,
     SayIntentions,
     SayIntentionsManage,
     Cloud,
@@ -153,6 +155,7 @@ impl Disclosure {
             | Self::Navigraph
             | Self::Orbx
             | Self::Mobiflight
+            | Self::Ffbtools
             | Self::SayIntentions => Some(1),
             _ => None,
         }
@@ -175,6 +178,7 @@ pub enum HelpLink {
     Navigraph,
     Orbx,
     Mobiflight,
+    Ffbtools,
     SayIntentions,
     Vr,
     Install,
@@ -225,6 +229,9 @@ impl HelpLink {
             Self::Orbx => "https://orbxdirect.com/central",
             Self::Mobiflight => {
                 "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/blob/main/docs/mobiflight.md"
+            }
+            Self::Ffbtools => {
+                "https://github.com/marselnenaj/flightdeck-msfs-2024-linux-xbox/blob/main/docs/ffbtools.md"
             }
             Self::SayIntentions => "https://sayintentions.ai/",
             Self::Vr => {

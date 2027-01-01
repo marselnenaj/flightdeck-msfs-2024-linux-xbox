@@ -99,6 +99,7 @@ pub enum Action {
     NavigraphPick(&'static str),
     Orbx(&'static str),
     Mobiflight(&'static str),
+    Ffbtools(&'static str),
     SayIntentions(&'static str),
     SayIntentionsPick,
     Proton,
@@ -736,6 +737,31 @@ impl App {
                         ("mobiflight/startup-disable", change && yes(data, "startup"))
                     }
                     "stop" => ("mobiflight/stop", enabled && yes(data, "can_stop")),
+                    _ => return None,
+                }
+            }
+            Ffbtools(op) => {
+                let data = self.data("ffbtools");
+                let enabled = self.fresh("ffbtools") && s(data, "runtime_path") == root;
+                let change =
+                    enabled && safe_idle && yes(data, "can_change") && data["state"] == "available";
+                let installed = yes(data, "installed");
+                body = json!({"runtime_path":root});
+                if let Some(token) = data["profile_token"].as_str() {
+                    body["profile_token"] = json!(token);
+                }
+                match *op {
+                    "install" => ("ffbtools/install", change && !installed),
+                    "configure-hid" => (
+                        "ffbtools/configure-hid",
+                        change && data["winebus"]["state"] == "required",
+                    ),
+                    "open" => ("ffbtools/open", change && installed),
+                    "startup-enable" => ("ffbtools/startup-enable", change && installed),
+                    "startup-disable" => {
+                        ("ffbtools/startup-disable", change && yes(data, "startup"))
+                    }
+                    "stop" => ("ffbtools/stop", enabled && yes(data, "can_stop")),
                     _ => return None,
                 }
             }

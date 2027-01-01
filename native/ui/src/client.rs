@@ -14,6 +14,7 @@ pub const RESOURCES: &[&str] = &[
     "navigraph",
     "orbx",
     "mobiflight",
+    "ffbtools",
     "sayintentions",
     "proton",
     "maintenance",

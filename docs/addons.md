@@ -2,7 +2,7 @@
 
 [Deutsche Anleitung](addons.de.md)
 
-Development builds also provide [MobiFlight / WinWing setup](mobiflight.md) and
+Development builds also provide [MobiFlight / WinWing setup](mobiflight.md), [FliteSim FFBTools setup](ffbtools.md) and
 **GSX → Manage & repair → Repair GSX engine**. Engine repair verifies pinned
 official FSDT archives, stages changes with recovery information and checks the
 engine separately from the full GSX product. It does not supply a license or

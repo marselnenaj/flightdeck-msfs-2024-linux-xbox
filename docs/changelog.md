@@ -1,5 +1,13 @@
 # Changes and release status
 
+## Unreleased
+
+- Add experimental **FliteSim FFBTools** setup under **Mods** for Xbox and Steam:
+  verified download, HID access for FliteSim devices such as the CLS-60, optional
+  auto-start and Linux permission diagnosis. [Guide](ffbtools.md)
+- Fix reading Winebus device lists that Wine saved with more than one entry. The
+  MobiFlight / WinWing HID status could become unavailable after setup.
+
 ## 0.3.25 — 26 December 2026
 
 - Fix remaining in-flight FPS / stutter sources across Xbox and Steam

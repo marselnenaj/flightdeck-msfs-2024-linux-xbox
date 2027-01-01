@@ -163,7 +163,8 @@ Bestätigt mit 0.3.14 (Spieler und Maintainer, 6. Dezember 2026):
   Central und MobiFlight ist experimentell; vollständige Flüge, GSX im Betrieb
   und Hardware-Verbindungen müssen noch bestätigt werden.
   [Add-on-Umfang](addons.de.md#kompatibilität-und-wiederherstellung) ·
-  [MobiFlight / WinWing](mobiflight.de.md)
+  [MobiFlight / WinWing](mobiflight.de.md) ·
+  [FliteSim FFBTools, noch nicht veröffentlicht](ffbtools.de.md)
 
 Noch nicht geprüft: alle GPUs und Treiber und echte VR-Headsets. Offen sind unter anderem ein fehlendes oder schwarzes
 Startvideo und eine VSync-Bildratenbegrenzung. Vorhandene Dateien bestätigen

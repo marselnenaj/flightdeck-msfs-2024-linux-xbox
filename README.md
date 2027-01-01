@@ -152,7 +152,8 @@ Confirmed on 0.3.14 (players and the maintainer, 6 December 2026):
   setup are experimental; complete flights, GSX operation and hardware
   connections need validation.
   [Add-on scope](docs/addons.md#compatibility-and-recovery) ·
-  [MobiFlight / WinWing](docs/mobiflight.md)
+  [MobiFlight / WinWing](docs/mobiflight.md) ·
+  [FliteSim FFBTools, unreleased](docs/ffbtools.md)
 
 Not yet validated: every GPU and driver and physical VR headsets. Open issues include a missing or black startup video and a
 VSync frame limit. Installed files alone do not prove activation or working

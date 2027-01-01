@@ -84,6 +84,7 @@ impl App {
             | Disclosure::Navigraph
             | Disclosure::Orbx
             | Disclosure::Mobiflight
+            | Disclosure::Ffbtools
             | Disclosure::SayIntentions => Some("Experimentell"),
             _ => None,
         };

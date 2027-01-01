@@ -138,6 +138,7 @@ impl App {
                         "navigraph",
                         "orbx",
                         "mobiflight",
+                        "ffbtools",
                         "sayintentions",
                     ]);
                     if heavy
