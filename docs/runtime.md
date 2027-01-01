@@ -122,10 +122,11 @@ starts the chosen Wine directly; Steam's Proton launcher and its game-specific
 launch options are not invoked. Unsupported host dependencies fail preparation.
 
 The 0.2.1 default loader also exposes mapped DLLs through this view and
-uses it as the working directory. Its executable still uses the native Wine
-mapping and a header-only stub. The pinned native mapping handles the main
-image, so ordinary delayed DLL loads cannot rely on map aliases alone.
-Maintainers can exercise that exact path with `cargo run --locked -p
+uses it as the working directory. Later versions open the executable through it
+as well. With `FLIGHTDECK_NAMED_IMAGE=0` the executable uses the native Wine
+mapping and a header-only stub. That mapping handles only the main image, so
+ordinary delayed DLL loads cannot rely on map aliases alone.
+Maintainers can exercise the default path with `cargo run --locked -p
 flightdeck-tools -- probe proton --runtime /path/to/runtime --default-runner
 --native-launcher target/debug/flightdeck-rust --output /path/to/new-results`;
 use `--runner /path/to/proton` instead for selection and return tests. Both use
