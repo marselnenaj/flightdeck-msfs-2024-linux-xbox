@@ -23,8 +23,6 @@ struct Launch<'a> {
     /// `FLIGHTDECK_FAST_LAUNCH`, when the user has chosen.
     setting: Option<&'a str>,
     expected: &'a [&'a str],
-    /// FFBTools is installed and starts with the simulator.
-    ffbtools: bool,
 }
 
 impl Default for Launch<'_> {
@@ -36,7 +34,6 @@ impl Default for Launch<'_> {
             arguments: &[],
             setting: None,
             expected: &["-FastLaunch"],
-            ffbtools: false,
         }
     }
 }
@@ -138,31 +135,10 @@ fn launch(case: &Launch) {
     if let Some(setting) = case.setting {
         command.env("FLIGHTDECK_FAST_LAUNCH", setting);
     }
-    let marker = root.join("sim-name-pid");
-    if case.ffbtools {
-        let program = runtime.join("local/msfs-prefix/drive_c/Flightdeck FFBTools");
-        fs::create_dir_all(program.join("sim-name")).unwrap();
-        fs::write(program.join("FFBTools.exe"), "application").unwrap();
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("build/ffbtools/sim-name.exe"),
-            program.join("sim-name").join(executable),
-        )
-        .unwrap();
-        fs::write(
-            runtime.join("private/ffbtools-startup.json"),
-            r#"{"format":1,"enabled":true}"#,
-        )
-        .unwrap();
-        command.env("FLIGHTDECK_EXPECT_SIM_NAME", &marker);
-    }
     let result = command.output().unwrap();
     let errors = String::from_utf8_lossy(&result.stderr);
     assert_eq!(result.status.code(), Some(7), "{errors}");
     assert!(errors.contains("exit_code=7"), "{errors}");
-    if case.ffbtools {
-        let pid = fs::read_to_string(&marker).unwrap();
-        assert!(!Path::new("/proc").join(pid).exists(), "outlived the game");
-    }
     let entries: BTreeSet<_> = fs::read_dir(&game)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -184,18 +160,6 @@ fn external_owned_game_symlink_and_exit_status() {
     for unnamed in [false, true] {
         launch(&Launch {
             unnamed,
-            ..Launch::default()
-        });
-    }
-}
-
-#[test]
-#[cfg(feature = "bundled-ffbtools")]
-fn the_ffbtools_stand_in_runs_beside_the_game_and_ends_with_it() {
-    for game in ["msfs2020", "msfs2024"] {
-        launch(&Launch {
-            game,
-            ffbtools: true,
             ..Launch::default()
         });
     }

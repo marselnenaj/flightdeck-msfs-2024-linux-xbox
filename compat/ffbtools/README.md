@@ -19,15 +19,6 @@ reproduced in `HIDAPI-LICENSE.txt`.
   patch cancels the read on timeout and returns a report that arrived meanwhile.
   Reports that arrive between two reads are queued by the HID class driver.
 
-## Process name
-
-FFBTools reports MSFS as connected only while a process with the simulator's
-executable name exists, even if SimConnect already works. The Xodus runner starts
-the Xbox edition from an inherited file, and its process then has no name. When
-FFBTools starts with the simulator, Flightdeck runs `sim-name.exe`, built from
-`sim-name.c` (MIT), under that name beside the game and ends it with the game. It
-only sleeps. Steam installations do not use it.
-
 ## Graphics libraries
 
 Qt's window plugin needs `libvkd3d-1.dll`, `libvkd3d-shader-1.dll` and

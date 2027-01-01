@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Rebuild FFBTools' hidapi with the reviewed Wine fixes and build the process-name
-//! stand-in; no Wine profile is touched.
+//! Rebuild FFBTools' hidapi with the reviewed Wine fixes; no Wine profile is touched.
 use crate::util::{Failure, Result, digest, read_regular, require};
 use serde_json::Value;
 use std::{
@@ -33,13 +32,6 @@ pub fn lock(root: &Path) -> Result<Value> {
         65536,
     )?)?;
     Ok(lock["hidapi"].clone())
-}
-fn sim_name_lock(root: &Path) -> Result<Value> {
-    let lock: Value = serde_json::from_slice(&read_regular(
-        &root.join("compat/ffbtools.lock.json"),
-        65536,
-    )?)?;
-    Ok(lock["sim_name"].clone())
 }
 fn text<'a>(lock: &'a Value, name: &str) -> Result<&'a str> {
     lock[name]
@@ -74,13 +66,7 @@ fn verified(path: &Path, lock: &Value) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 pub fn verify_bundle(root: &Path, folder: &Path) -> Result<()> {
-    verified(&folder.join("hidapi.dll"), &lock(root)?)?;
-    pinned(
-        &folder.join("sim-name.exe"),
-        &sim_name_lock(root)?["sha256"],
-        None,
-    )
-    .map(drop)
+    verified(&folder.join("hidapi.dll"), &lock(root)?).map(drop)
 }
 pub fn build(root: &Path, args: &Arguments) -> Result<()> {
     let lock = lock(root)?;
@@ -134,12 +120,6 @@ pub fn build(root: &Path, args: &Arguments) -> Result<()> {
     )?;
     let patch = root.join(text(&lock, "patch")?);
     pinned(&patch, &lock["patch_sha256"], None)?;
-    let sim_name = sim_name_lock(root)?;
-    let sim_name_source = pinned(
-        &root.join(text(&sim_name, "source")?),
-        &sim_name["source_sha256"],
-        None,
-    )?;
     fs::create_dir_all(&args.work)?;
     let work = args.work.canonicalize()?;
     let mut built = Vec::new();
@@ -176,33 +156,11 @@ pub fn build(root: &Path, args: &Arguments) -> Result<()> {
                 .env("LC_ALL", "C")
                 .current_dir(&directory),
         )?;
-        fs::write(directory.join("sim-name.c"), &sim_name_source)?;
-        checked(
-            Command::new(&args.compiler)
-                .args([
-                    "-Os",
-                    "-Wall",
-                    "-Wextra",
-                    "-mwindows",
-                    "-static-libgcc",
-                    "-s",
-                    "sim-name.c",
-                    "-o",
-                    "sim-name.exe",
-                    "-Wl,--no-insert-timestamp",
-                ])
-                .env("LC_ALL", "C")
-                .current_dir(&directory),
-        )?;
-        built.push((
-            verified(&directory.join("hidapi.dll"), &lock)?,
-            pinned(&directory.join("sim-name.exe"), &sim_name["sha256"], None)?,
-        ));
+        built.push(verified(&directory.join("hidapi.dll"), &lock)?);
     }
     require(built[0] == built[1], "FFBTools build is not deterministic")?;
     fs::create_dir_all(&args.output)?;
-    fs::write(args.output.join("hidapi.dll"), &built[0].0)?;
-    fs::write(args.output.join("sim-name.exe"), &built[0].1)?;
+    fs::write(args.output.join("hidapi.dll"), &built[0])?;
     for name in ["HIDAPI-LICENSE.txt", "README.md"] {
         fs::write(
             args.output.join(name),

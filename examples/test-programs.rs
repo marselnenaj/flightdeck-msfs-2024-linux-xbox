@@ -136,28 +136,6 @@ fn xodus(name: &str, arguments: &[String]) -> Outcome {
 fn wine(arguments: &[String]) -> Outcome {
     let image = Path::new(arguments.first().ok_or("no image")?);
     check(image.exists(), "image exists")?;
-    if let Ok(marker) = env::var("FLIGHTDECK_EXPECT_SIM_NAME") {
-        if image
-            .parent()
-            .is_some_and(|folder| folder.ends_with("sim-name"))
-        {
-            check(env::var_os("WINE_DLL_FILE_MAP").is_none(), "no image map")?;
-            // Renamed into place, so that the game never reads half a number.
-            let part = format!("{marker}.part");
-            fs::write(&part, std::process::id().to_string()).map_err(failed("mark"))?;
-            fs::rename(part, marker).map_err(failed("mark"))?;
-            loop {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-        for _ in 0..100 {
-            if Path::new(&marker).exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        check(Path::new(&marker).exists(), "process-name stand-in")?;
-    }
     let expected: Vec<String> = serde_json::from_str(&variable("FLIGHTDECK_EXPECT_ARGUMENTS")?)
         .map_err(failed("expected"))?;
     check(

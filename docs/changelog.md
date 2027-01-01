@@ -6,8 +6,7 @@
   verified download, HID access for FliteSim devices such as the CLS-60, optional
   auto-start and Linux permission diagnosis. A rebuilt `hidapi.dll` lets FFBTools
   find the yoke and read its position under Wine. Flightdeck also supplies the
-  graphics libraries missing from Xbox profiles and lets FFBTools recognize the
-  running Xbox edition. [Guide](ffbtools.md)
+  graphics libraries missing from Xbox profiles. [Guide](ffbtools.md)
 - Translate the general start, cancel and failure messages of background tasks,
   which appeared in German in the English interface.
 - Fix reading Winebus device lists that Wine saved with more than one entry. The

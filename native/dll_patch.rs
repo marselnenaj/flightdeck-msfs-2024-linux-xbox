@@ -19,7 +19,7 @@ pub struct DllPatch {
 }
 
 /// An embedded payload the caller still has to verify against its pin.
-pub(crate) fn payload_bytes(asset: &str, missing: &'static str) -> Result<Vec<u8>> {
+fn payload_bytes(asset: &str, missing: &'static str) -> Result<Vec<u8>> {
     if let Some(bytes) = resources::asset(asset) {
         return Ok(bytes.to_vec());
     }

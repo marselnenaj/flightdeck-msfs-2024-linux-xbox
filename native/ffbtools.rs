@@ -7,11 +7,10 @@ use crate::{
     addon_apps::{self, Profile},
     backend::{Context, Launcher, string},
     bootstrap,
-    dll_patch::{DllPatch, payload_bytes},
+    dll_patch::DllPatch,
     error::require,
-    fenix, files,
-    games::Game,
-    mobiflight, navigraph, owned_tree, runtime, transaction as tx, wine_processes, winebus,
+    fenix, files, mobiflight, navigraph, owned_tree, runtime, transaction as tx, wine_processes,
+    winebus,
 };
 use serde_json::{Value, json};
 use std::{
@@ -73,10 +72,6 @@ pub const HIDAPI: DllPatch = DllPatch {
 };
 const BACKUP: &str = "private/ffbtools-hid-backup";
 
-/// An idle program that stands in for the Xbox edition's missing process name;
-/// see compat/ffbtools/sim-name.c.
-const SIM_NAME_ASSET: &str = "ffbtools/sim-name.exe";
-const SIM_NAME_SHA256: &str = "fcd216bb210f2f68063a5aa94301318e95b7445f072cf1d3501e3aeab1b6bbaa";
 /// Wine's Direct3D 9 and Direct2D, which Qt loads, need these. Proton puts them in
 /// system32 of its own profiles; the Xbox edition's profile does not have them.
 const GRAPHICS: &[&str] = &[
@@ -85,38 +80,11 @@ const GRAPHICS: &[&str] = &[
     "libvkd3d-utils-1.dll",
 ];
 
-fn sim_name(program: &Path, game: Game) -> PathBuf {
-    program.join("sim-name").join(game.executable())
-}
-fn sim_name_payload() -> Result<Vec<u8>> {
-    let bytes = payload_bytes(SIM_NAME_ASSET, HIDAPI.missing_payload)?;
-    require(
-        files::sha256(&bytes) == SIM_NAME_SHA256,
-        HIDAPI.invalid_payload,
-    )?;
-    Ok(bytes)
-}
 pub fn payload_status() -> Value {
-    let mut value = HIDAPI.payload_status();
-    value["bundled"] = json!(
-        value["bundled"] == true
-            && crate::resources::asset(SIM_NAME_ASSET)
-                .is_some_and(|b| files::sha256(b) == SIM_NAME_SHA256)
-    );
-    value
+    HIDAPI.payload_status()
 }
 fn payload_available() -> bool {
-    HIDAPI.payload().is_ok() && sim_name_payload().is_ok()
-}
-/// The stand-in to run beside an Xbox game that starts FFBTools itself.
-pub fn session_helper(root: &Path, prefix: &Path, game: Game) -> Option<PathBuf> {
-    if !startup_enabled(root) {
-        return None;
-    }
-    let program = manager(prefix).ok().flatten()?;
-    let path = sim_name(&program, game);
-    let file = tx::owned_file(&program, &path).ok()?;
-    (files::digest(file).ok()? == SIM_NAME_SHA256).then_some(path)
+    HIDAPI.payload().is_ok()
 }
 /// The runner's copies of the graphics libraries this profile lacks.
 fn missing_graphics(runner: &Path, prefix: &Path) -> Vec<(&'static str, PathBuf)> {
@@ -150,14 +118,6 @@ fn copy_graphics(
 /// Everything FFBTools needs besides its own files, in an unpublished or installed folder.
 fn adapt(ctx: &Context, profile: &Profile, program: &Path) -> Result<()> {
     HIDAPI.apply(program, &profile.root.join(BACKUP), &ctx.cancel)?;
-    if profile.item.is_none() {
-        let path = sim_name(program, profile.game);
-        if !tx::digest(&path).is_ok_and(|hash| hash == SIM_NAME_SHA256) {
-            let bytes = sim_name_payload()?;
-            files::private_dir(&program.join("sim-name"))?;
-            files::atomic(&path, &bytes)?;
-        }
-    }
     copy_graphics(&profile.runner()?, &profile.prefix, program, &ctx.cancel)
 }
 /// `required` covers every part that `adapt` can repair.
@@ -166,16 +126,10 @@ fn adaptation(profile: &Profile, program: &Path) -> Result<&'static str> {
     if hid != "ready" {
         return Ok(hid);
     }
-    let named = profile.item.is_some()
-        || tx::digest(&sim_name(program, profile.game)).is_ok_and(|hash| hash == SIM_NAME_SHA256);
     let graphics = missing_graphics(&profile.runner()?, &profile.prefix)
         .iter()
         .all(|(name, _)| program.join(name).is_file());
-    Ok(if named && graphics {
-        "ready"
-    } else {
-        "required"
-    })
+    Ok(if graphics { "ready" } else { "required" })
 }
 
 fn lock() -> Result<Value> {
@@ -199,7 +153,6 @@ fn install(ctx: &Context, profile: &Profile) -> Result<()> {
     }
     // Fail before downloading if this build lacks its verified payload.
     HIDAPI.payload()?;
-    sim_name_payload()?;
     let target = profile.prefix.join(PROGRAM);
     require(
         !files::exists(&target),
@@ -558,7 +511,6 @@ mod tests {
         assert_eq!(hidapi["original_sha256"], HIDAPI.original);
         assert_eq!(hidapi["patched_sha256"], HIDAPI.patched);
         assert_eq!(hidapi["patched_bytes"], HIDAPI.bytes);
-        assert_eq!(lock().expect("pins")["sim_name"]["sha256"], SIM_NAME_SHA256);
     }
     #[test]
     fn only_graphics_libraries_the_profile_lacks_come_from_the_runner() {
@@ -585,30 +537,5 @@ mod tests {
         );
         // A runner without these files needs no copies and reports nothing missing.
         assert!(missing_graphics(temp.path(), &prefix).is_empty());
-    }
-    #[test]
-    fn the_session_helper_needs_auto_start_and_the_exact_file() {
-        let temp = tempfile::tempdir().expect("folders");
-        let (root, prefix) = (temp.path(), temp.path().join("prefix"));
-        let program = prefix.join(PROGRAM);
-        let path = sim_name(&program, Game::Msfs2024);
-        files::private_dir(path.parent().expect("folder")).expect("directory");
-        files::atomic(&program.join(EXE), b"installed").expect("application");
-        files::atomic(&path, b"MZ something else").expect("foreign helper");
-        files::private_dir(&root.join("private")).expect("directory");
-        let enable = |on: bool| {
-            files::atomic_json(&root.join(STARTUP), &json!({"format":1,"enabled":on}))
-                .expect("startup");
-        };
-        enable(true);
-        assert_eq!(session_helper(root, &prefix, Game::Msfs2024), None);
-        #[cfg(feature = "bundled-ffbtools")]
-        {
-            files::atomic(&path, &sim_name_payload().expect("payload")).expect("helper");
-            assert_eq!(session_helper(root, &prefix, Game::Msfs2024), Some(path));
-            assert_eq!(session_helper(root, &prefix, Game::Msfs2020), None);
-            enable(false);
-            assert_eq!(session_helper(root, &prefix, Game::Msfs2024), None);
-        }
     }
 }

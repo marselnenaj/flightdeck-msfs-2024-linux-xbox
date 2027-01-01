@@ -20,9 +20,6 @@ SimConnect, so it has to share the simulator's Windows profile.
 
 **Start FFBTools with MSFS** lets the simulator open FFBTools itself; Flightdeck
 opens it only while MSFS is closed. It manages only this profile's startup entry.
-For the Xbox edition, Flightdeck then also runs a small idle program named like the
-simulator, because FFBTools otherwise reports MSFS as disconnected
-([details](../compat/ffbtools/README.md#process-name)).
 Your FFBTools profiles are stored in the Windows profile under
 `AppData/Local/FliteSim/FFBTools` and are never changed by Flightdeck.
 

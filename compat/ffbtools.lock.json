@@ -21,11 +21,5 @@
     "original_sha256": "ebeb835e2b4530ed68843f19d6a2604c51772e3c26e7f542fde194075f82d9b4",
     "patched_sha256": "94cdebf821bf4ae31eac91f8bb5e41a44f9ebab399579e7d645c62a71b01de2d",
     "patched_bytes": 59904
-  },
-  "sim_name": {
-    "source": "compat/ffbtools/sim-name.c",
-    "source_sha256": "d6d5f9284e600863557cd173fcb47816e180e16ecf487bb3d970f633d7aa2ec8",
-    "license": "MIT",
-    "sha256": "fcd216bb210f2f68063a5aa94301318e95b7445f072cf1d3501e3aeab1b6bbaa"
   }
 }

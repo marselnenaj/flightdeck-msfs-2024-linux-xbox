@@ -23,9 +23,7 @@ mitverwenden.
 
 Mit **FFBTools mit MSFS starten** öffnet der Simulator FFBTools selbst; Flightdeck
 öffnet es nur, solange MSFS geschlossen ist. Verwaltet wird nur der Starteintrag
-dieses Profils. Bei der Xbox-Version startet Flightdeck dann zusätzlich ein kleines,
-untätiges Programm mit dem Namen des Simulators, weil FFBTools MSFS sonst als
-getrennt meldet ([Details auf Englisch](../compat/ffbtools/README.md#process-name)). Deine
+dieses Profils. Deine
 FFBTools-Profile liegen im Windows-Profil unter `AppData/Local/FliteSim/FFBTools`
 und werden von Flightdeck nie verändert.
 

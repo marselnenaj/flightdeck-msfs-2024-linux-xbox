@@ -53,8 +53,7 @@ and its WASM module are downloaded separately, with their original files preserv
 Development builds may embed a modified hidapi 0.14.0 DLL (Alan Ott, Signal 11
 Software and the libusb/hidapi team, used under its BSD-style license) through the
 `bundled-ffbtools` feature. The license, patch, source and output pins are in
-[ffbtools/](ffbtools/README.md), with the source of Flightdeck's own MIT-licensed
-`sim-name.exe`. FliteSim's FFBTools is downloaded separately.
+[ffbtools/](ffbtools/README.md). FliteSim's FFBTools is downloaded separately.
 
 ## Wine GStreamer system-memory module and queue tests
 
