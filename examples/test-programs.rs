@@ -173,7 +173,9 @@ fn wine(arguments: &[String]) -> Outcome {
         .map_err(failed("image"))?
         .is_symlink();
     let content = read(image.to_path_buf())?;
-    if env::var("FLIGHTDECK_PROTON_LOADER").is_ok_and(|mode| mode == "portable") {
+    if env::var("FLIGHTDECK_PROTON_LOADER").is_ok_and(|mode| mode == "portable")
+        || env::var("FLIGHTDECK_NAMED_IMAGE").as_deref() != Ok("0")
+    {
         check(env::var_os("WINE_DLL_FILE_MAP").is_none(), "no file map")?;
         check(linked, "image is a link")?;
     } else {

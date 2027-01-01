@@ -263,6 +263,11 @@ for troubleshooting. With the desktop launcher this variable must be set in the
 service's environment; unrelated terminal/Steam launch options do not change a
 running service. Normal users receive the default automatically after updating.
 
+The simulator's executable is opened through the same descriptor-backed view as
+with portable runners, so its Windows process keeps the name `FlightSimulator2024.exe`
+or `FlightSimulator.exe`. Set `FLIGHTDECK_NAMED_IMAGE=0` to open it through
+`WINE_DLL_FILE_MAP` instead; the process then has an empty name.
+
 Flightdeck starts Wine directly, so the launcher prepares the NVIDIA pieces
 normally installed by [the pinned Proton launcher](https://github.com/xodus-gaming/Proton/blob/7c0b435495814349735c913fde78da906aecea52/proton)
 before starting the game, while holding the runtime lock. It installs 32/64-bit

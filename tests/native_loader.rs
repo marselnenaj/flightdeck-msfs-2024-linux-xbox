@@ -17,6 +17,8 @@ use std::{
 struct Launch<'a> {
     game: &'a str,
     portable: bool,
+    /// Open the image through the fd map, which hides its name.
+    unnamed: bool,
     arguments: &'a [&'a str],
     /// `FLIGHTDECK_FAST_LAUNCH`, when the user has chosen.
     setting: Option<&'a str>,
@@ -28,6 +30,7 @@ impl Default for Launch<'_> {
         Self {
             game: "msfs2024",
             portable: false,
+            unnamed: false,
             arguments: &[],
             setting: None,
             expected: &["-FastLaunch"],
@@ -124,7 +127,11 @@ fn launch(case: &Launch) {
             "FLIGHTDECK_PROTON_LOADER",
             if case.portable { "portable" } else { "native" },
         )
+        .env_remove("FLIGHTDECK_NAMED_IMAGE")
         .env_remove("FLIGHTDECK_FAST_LAUNCH");
+    if case.unnamed {
+        command.env("FLIGHTDECK_NAMED_IMAGE", "0");
+    }
     if let Some(setting) = case.setting {
         command.env("FLIGHTDECK_FAST_LAUNCH", setting);
     }
@@ -150,7 +157,12 @@ fn launch(case: &Launch) {
 
 #[test]
 fn external_owned_game_symlink_and_exit_status() {
-    launch(&Launch::default());
+    for unnamed in [false, true] {
+        launch(&Launch {
+            unnamed,
+            ..Launch::default()
+        });
+    }
 }
 
 #[test]
