@@ -51,6 +51,6 @@ detects the yoke and follows its movement, exchanging about 300 position reports
 second. The HID allowlist is changed only for the exact verified `winebus.sys`;
 another runner is reported and left alone. In the Xbox edition of MSFS 2024 with a
 C172, FFBTools connects to the simulator, and the yoke moves the cockpit controls,
-holds its trim and gets heavier with speed. That flight used FFBTools opened by
-hand with the same changes; auto-start, MSFS 2020, Steam and other FliteSim devices
-still need testing.
+holds its trim and gets heavier with speed. Setup from scratch and auto-start also
+work there: FFBTools opens with the simulator, connects and closes with it. MSFS
+2020, Steam and other FliteSim devices still need testing.

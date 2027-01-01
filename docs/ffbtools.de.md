@@ -56,5 +56,6 @@ pro Sekunde. Die HID-Liste wird nur beim genau geprüften `winebus.sys` geänder
 andere Runner werden gemeldet und bleiben unverändert. In der Xbox-Version von
 MSFS 2024 verbindet sich FFBTools mit einer C172 mit dem Simulator; der Yoke bewegt
 die Steuerung im Cockpit, hält seine Trimmung und wird mit der Geschwindigkeit
-schwerer. Bei diesem Flug war FFBTools mit denselben Änderungen von Hand geöffnet;
-Autostart, MSFS 2020, Steam und weitere FliteSim-Geräte müssen noch geprüft werden.
+schwerer. Auch die Einrichtung von Grund auf und der Autostart funktionieren dort:
+FFBTools öffnet sich mit dem Simulator, verbindet sich und wird mit ihm geschlossen.
+MSFS 2020, Steam und weitere FliteSim-Geräte müssen noch geprüft werden.
