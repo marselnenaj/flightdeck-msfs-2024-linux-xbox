@@ -1,0 +1,62 @@
+name: Secret Scan (Gitleaks)
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitleaks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install SHA-256-verified Gitleaks v8.30.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="8.30.1"
+          SHA="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          URL="https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/gitleaks.tar.gz "${URL}"
+          printf '%s  /tmp/gitleaks.tar.gz\n' "${SHA}" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          rm -f /tmp/gitleaks.tar.gz /tmp/gitleaks
+          gitleaks version
+
+      - name: Run Gitleaks scan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_BASE}" && -n "${PR_HEAD}" ]]; then
+            gitleaks git --redact --verbose --no-banner --log-opts="${PR_BASE}..${PR_HEAD}"
+          elif [[ "${EVENT_NAME}" == "push" ]]; then
+            if [[ -n "${PUSH_BEFORE}" && "${PUSH_BEFORE}" != "${ZERO_SHA}" ]] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              gitleaks git --redact --verbose --no-banner --log-opts="${PUSH_BEFORE}..${PUSH_AFTER}"
+            else
+              gitleaks git --redact --verbose --no-banner --log-opts="-1"
+            fi
+          else
+            gitleaks git --redact --verbose --no-banner
+          fi
