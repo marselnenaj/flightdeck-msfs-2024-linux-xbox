@@ -1,5 +1,12 @@
 # Changes and release status
 
+## Unreleased
+
+- Start the Xbox edition under its own process name. Windows programs that look for
+  `FlightSimulator2024.exe` or `FlightSimulator.exe`, such as FFBTools and GlassOut,
+  could not find the running simulator with the Flightdeck runner. Set
+  `FLIGHTDECK_NAMED_IMAGE=0` in the launch environment to compare the earlier start.
+
 ## 0.3.25 — 26 December 2026
 
 - Fix remaining in-flight FPS / stutter sources across Xbox and Steam
